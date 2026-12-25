@@ -1,0 +1,62 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: ai-clm
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/ai_clm?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 60MB
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.ssl.enable: ${MAIL_SSL:true}
+  jackson:
+    default-property-inclusion: always
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  jwt:
+    # 生产环境必须通过环境变量覆盖
+    secret: ${JWT_SECRET:ai-clm-dev-secret-key-please-override-in-production-2026}
+    access-token-minutes: 30
+    refresh-token-hours: 8
+    idle-minutes: 30
+  storage:
+    # 合同附件本地存储根目录（对象存储不可用时的本地缓存方案）
+    root: ${STORAGE_ROOT:./storage}
+  llm:
+    # 未配置 api-key 时自动降级为规则审查模式
+    enabled: ${LLM_ENABLED:false}
+    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:gpt-4o-mini}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 20000
+    clause-concurrency: 5
+    contract-concurrency: 5
+    task-timeout-seconds: 90
+  job:
+    alert-scan-cron: ${ALERT_SCAN_CRON:0 0 8 * * ?}
+    alert-retry-cron: ${ALERT_RETRY_CRON:0 */10 * * * ?}
+    approval-timeout-cron: ${APPROVAL_TIMEOUT_CRON:0 0 * * * ?}
+    weekly-digest-cron: ${WEEKLY_DIGEST_CRON:0 0 8 ? * MON}

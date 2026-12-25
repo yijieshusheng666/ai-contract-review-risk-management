@@ -1,0 +1,36 @@
+# ---- Java / Maven ----
+target/
+*.class
+*.jar
+*.war
+*.iml
+
+# ---- Frontend / Node ----
+node_modules/
+dist/
+
+# ---- IDE / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ---- 运行环境与日志 ----
+*.log
+.env
+.env.*
+!.env.example
+keys/
+*.db
+*.mv.db
+*.trace.db
+backend/storage/
+
+# ---- 临时文件与工作区数据 ----
+.workbuddy/
+.backup/
+.screenshots/
+.req_extract/
+.tmp*
+.create*.json
+.t_op*.txt
