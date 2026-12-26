@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 public class ClauseSplitter {
 
     private static final Pattern ARTICLE = Pattern.compile(
-            "(?m)^[ \\t]*(第[一二三四五六七八九十百零〇0-9]+条)[^\\n]*");
+            "(?m)^\\h*(第\\h*[一二三四五六七八九十百零〇0-9０-９]+\\h*条)");
 
     private final ClauseClassifier classifier;
 
@@ -24,7 +24,7 @@ public class ClauseSplitter {
     }
 
     public List<ClauseUnit> split(String content) {
-        String text = content == null ? "" : content.replace("\r\n", "\n").replace("\r", "\n");
+        String text = content == null ? "" : content;
         List<int[]> ranges = new ArrayList<>();
         List<String> numbers = new ArrayList<>();
 
@@ -51,7 +51,7 @@ public class ClauseSplitter {
             // 无条款编号时按段落语义边界切分
             int index = 0;
             int seq = 1;
-            for (String paragraph : text.split("\\n\\s*\\n")) {
+            for (String paragraph : text.split("\\R\\s*\\R")) {
                 if (paragraph.isBlank()) {
                     continue;
                 }
@@ -69,7 +69,9 @@ public class ClauseSplitter {
         List<ClauseUnit> units = new ArrayList<>();
         for (int i = 0; i < ranges.size(); i++) {
             int[] range = ranges.get(i);
-            String clauseText = text.substring(range[0], range[1]).trim();
+            while (range[0] < range[1] && Character.isWhitespace(text.charAt(range[0]))) range[0]++;
+            while (range[1] > range[0] && Character.isWhitespace(text.charAt(range[1] - 1))) range[1]--;
+            String clauseText = text.substring(range[0], range[1]);
             if (clauseText.isEmpty()) {
                 continue;
             }

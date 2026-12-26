@@ -1,44 +1,42 @@
 <template>
   <div>
-    <div class="panel">
+    <form class="panel" @submit.prevent="search">
       <div class="panel-head">
-        <span class="panel-title">组合检索</span>
+        <span class="panel-title">合同筛选</span>
         <div class="row">
           <router-link v-if="canDraft" class="btn btn-primary" to="/contracts/new">新建合同</router-link>
-          <button v-if="canExport" class="btn" @click="openExport">导出 CSV</button>
-          <button class="btn" @click="search">查询</button>
-          <button class="btn btn-plain" @click="reset">重置</button>
+          <button v-if="canExport" type="button" class="btn" :disabled="loading || !!errorMessage || !total" @click="openExport">导出 CSV</button>
         </div>
       </div>
       <div class="panel-body">
         <div class="grid-4">
           <div class="form-item">
-            <label class="form-label">合同编号</label>
-            <input v-model.trim="filters.contractNo" class="input" placeholder="支持模糊查询" />
+            <label class="form-label" for="filter-contractNo">合同编号</label>
+            <input id="filter-contractNo" v-model.trim="filters.contractNo" class="input" placeholder="支持模糊查询" />
           </div>
           <div class="form-item">
-            <label class="form-label">相对方名称</label>
-            <input v-model.trim="filters.partyName" class="input" placeholder="支持模糊查询" />
+            <label class="form-label" for="filter-partyName">相对方名称</label>
+            <input id="filter-partyName" v-model.trim="filters.partyName" class="input" placeholder="支持模糊查询" />
           </div>
           <div class="form-item">
-            <label class="form-label">金额下限（元）</label>
-            <input v-model="filters.amountMin" class="input" type="number" min="0" step="0.01" />
+            <label class="form-label" for="filter-amountMin">金额下限（元）</label>
+            <input id="filter-amountMin" v-model="filters.amountMin" class="input" type="number" min="0" step="0.01" />
           </div>
           <div class="form-item">
-            <label class="form-label">金额上限（元）</label>
-            <input v-model="filters.amountMax" class="input" type="number" min="0" step="0.01" />
+            <label class="form-label" for="filter-amountMax">金额上限（元）</label>
+            <input id="filter-amountMax" v-model="filters.amountMax" class="input" type="number" min="0" step="0.01" />
           </div>
           <div class="form-item">
-            <label class="form-label">签署日期起</label>
-            <input v-model="filters.signDateFrom" class="input" type="date" />
+            <label class="form-label" for="filter-signDateFrom">签署日期起</label>
+            <input id="filter-signDateFrom" v-model="filters.signDateFrom" class="input" type="date" />
           </div>
           <div class="form-item">
-            <label class="form-label">签署日期止</label>
-            <input v-model="filters.signDateTo" class="input" type="date" />
+            <label class="form-label" for="filter-signDateTo">签署日期止</label>
+            <input id="filter-signDateTo" v-model="filters.signDateTo" class="input" type="date" />
           </div>
           <div class="form-item">
-            <label class="form-label">合同类型</label>
-            <select v-model="filters.type" class="select">
+            <label class="form-label" for="filter-type">合同类型</label>
+            <select id="filter-type" v-model="filters.type" class="select">
               <option value="">全部类型</option>
               <option v-for="item in CONTRACT_TYPES" :key="item.value" :value="item.value">
                 {{ item.label }}
@@ -46,8 +44,8 @@
             </select>
           </div>
           <div class="form-item">
-            <label class="form-label">状态</label>
-            <select v-model="filters.status" class="select">
+            <label class="form-label" for="filter-status">状态</label>
+            <select id="filter-status" v-model="filters.status" class="select">
               <option value="">全部状态</option>
               <option v-for="item in CONTRACT_STATUS" :key="item.value" :value="item.value">
                 {{ item.label }}
@@ -55,29 +53,33 @@
             </select>
           </div>
           <div class="form-item">
-            <label class="form-label">风险等级</label>
-            <select v-model="filters.riskLevel" class="select">
+            <label class="form-label" for="filter-riskLevel">风险等级</label>
+            <select id="filter-riskLevel" v-model="filters.riskLevel" class="select">
               <option value="">全部等级</option>
               <option v-for="item in RISK_LEVELS" :key="item.value" :value="item.value">
                 {{ item.label }}
               </option>
             </select>
           </div>
+          <div class="row-end filter-actions">
+            <button class="btn btn-plain" type="button" @click="reset">重置</button>
+            <button class="btn btn-primary" type="submit" :disabled="loading">查询</button>
+          </div>
         </div>
       </div>
-    </div>
+    </form>
 
     <div class="panel">
       <div class="panel-head">
         <span class="panel-title">合同列表</span>
-        <span class="muted">点击合同编号查看详情</span>
+        <span class="muted">共 {{ total }} 份合同</span>
       </div>
       <div class="panel-body tight">
         <div v-if="errorMessage" class="error-box" style="margin: 12px">{{ errorMessage }}</div>
         <div v-else-if="loading" class="empty">加载中…</div>
         <div v-else-if="!list.length" class="empty">未查询到符合条件的合同</div>
         <div v-else class="table-wrap">
-          <table class="table">
+          <table class="table contract-table">
             <thead>
               <tr>
                 <th>合同编号</th>
@@ -112,7 +114,7 @@
                   <span class="tag">{{ labelOf(CONTRACT_STATUS, item.status) }}</span>
                 </td>
                 <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-strong': item.riskLevel === 'HIGH' }">
+                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
                     {{ labelOf(RISK_LEVELS, item.riskLevel) }}
                   </span>
                 </td>
@@ -145,11 +147,11 @@
     <Modal :visible="exportVisible" title="导出合同列表" width="420px" @close="exportVisible = false">
       <div v-if="exportError" class="error-box">{{ exportError }}</div>
       <div class="notice-box">
-        导出操作需二次确认并记录审计日志，单次导出上限 1000 条。当前筛选条件下的数据将被导出为 CSV 文件。
+        导出操作需二次确认并记录审计日志，单次导出上限 1000 条。将导出上次查询的全部 {{ total }} 条结果。
       </div>
       <div class="form-item">
         <label class="form-label">操作密码</label>
-        <input v-model="operationPassword" class="input" type="password" />
+        <input v-model="operationPassword" class="input" type="password" aria-label="操作密码" @keyup.enter="submitExport" />
       </div>
       <template #footer>
         <button class="btn" @click="exportVisible = false">取消</button>
@@ -214,23 +216,29 @@ function queryParams() {
   }
 }
 
+let sequence = 0
+const applied = ref({})
 async function load() {
+  const requestId = ++sequence
   loading.value = true
   errorMessage.value = ''
   try {
-    const data = await api.contracts.list({ ...queryParams(), page: page.value, size: size.value })
+    const data = await api.contracts.list({ ...applied.value, page: page.value, size: size.value })
+    if (sequence !== requestId) return
     total.value = data.total
     list.value = data.list || []
   } catch (e) {
+    if (sequence !== requestId) return
     errorMessage.value = e.message
     list.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (sequence === requestId) loading.value = false
   }
 }
 
 function search() {
+  applied.value = queryParams()
   page.value = 1
   load()
 }
@@ -239,8 +247,7 @@ function reset() {
   Object.keys(filters).forEach((key) => {
     filters[key] = ''
   })
-  page.value = 1
-  load()
+  search()
 }
 
 function onPageChange(next) {
@@ -261,10 +268,15 @@ function openExport() {
 }
 
 async function submitExport() {
+  if (exporting.value) return
+  if (!operationPassword.value) {
+    exportError.value = '请填写操作密码'
+    return
+  }
   exportError.value = ''
   exporting.value = true
   try {
-    await api.contracts.exportCsv(queryParams(), operationPassword.value)
+    await api.contracts.exportCsv(applied.value, operationPassword.value)
     toast('导出完成', 'success')
     exportVisible.value = false
   } catch (e) {
@@ -287,12 +299,12 @@ watch(
   () => route.query,
   () => {
     applyRouteQuery()
-    load()
+    search()
   }
 )
 
 onMounted(() => {
   applyRouteQuery()
-  load()
+  search()
 })
 </script>

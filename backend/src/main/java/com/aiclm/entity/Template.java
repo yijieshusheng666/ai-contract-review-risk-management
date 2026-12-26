@@ -1,6 +1,8 @@
 package com.aiclm.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
@@ -45,15 +47,19 @@ public class Template {
     private LocalDateTime createdAt;
 
     /** 关联的官方示范文本（official_template.id），为空表示非示范文本衍生模板 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long officialTemplateId;
 
     /** 示范文本全称，含 GF 编号，便于在模板列表直接显示出处 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String officialName;
 
     /** 示范文本 GF 编号 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String gfNo;
 
     /** 示范文本官方下载链接 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String officialUrl;
 
     /** 是否作为示范文本比对基准（1 是，0 否） */

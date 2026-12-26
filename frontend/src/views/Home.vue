@@ -3,7 +3,7 @@
     <!-- 统计概览 -->
     <section v-if="visible('overview')" class="panel" :style="{ order: orderOf('overview') }">
       <div class="panel-head">
-        <span class="panel-title">统计概览（{{ summary.year }} 年）</span>
+        <span class="panel-title">统计概览（全部合同）</span>
         <router-link class="btn btn-sm" to="/reports">查看报表</router-link>
       </div>
       <div class="panel-body">
@@ -55,14 +55,14 @@
                 <td class="nowrap">{{ labelOf(CONTRACT_TYPES, item.type) }}</td>
                 <td class="num">{{ formatAmount(item.amount) }}</td>
                 <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-strong': item.riskLevel === 'HIGH' }">
+                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
                     {{ labelOf(RISK_LEVELS, item.riskLevel) }}
                   </span>
                 </td>
                 <td class="nowrap">{{ item.nodeName }}</td>
                 <td class="nowrap">{{ item.startedAt }}</td>
                 <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId">去处理</router-link>
+                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId + '?tab=approval'">去处理</router-link>
                 </td>
               </tr>
             </tbody>
@@ -103,7 +103,7 @@
                 <td class="nowrap">{{ labelOf(CONTRACT_TYPES, item.type) }}</td>
                 <td class="num">{{ formatAmount(item.amount) }}</td>
                 <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-strong': item.riskLevel === 'HIGH' }">
+                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
                     {{ labelOf(RISK_LEVELS, item.riskLevel) }}
                   </span>
                 </td>
@@ -112,7 +112,7 @@
                 <td class="nowrap">{{ item.ownerName }}</td>
                 <td class="nowrap">{{ item.updatedAt }}</td>
                 <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId">去复核</router-link>
+                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId + '?tab=review'">去复核</router-link>
                 </td>
               </tr>
             </tbody>
@@ -183,7 +183,7 @@
                   <span class="tag">{{ labelOf(CONTRACT_STATUS, item.status) }}</span>
                 </td>
                 <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-strong': item.riskLevel === 'HIGH' }">
+                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
                     {{ labelOf(RISK_LEVELS, item.riskLevel) }}
                   </span>
                 </td>
@@ -242,7 +242,7 @@
                   <span v-if="!isOverdue(node) && node.abnormal !== 1" class="muted">-</span>
                 </td>
                 <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + node.contractId">查看</router-link>
+                  <router-link v-if="hasPerm('contract:read')" class="btn btn-sm" :to="'/contracts/' + node.contractId">查看</router-link>
                 </td>
               </tr>
             </tbody>
@@ -341,7 +341,7 @@ const sections = computed(() => {
   if (isAdmin.value) {
     list.push('overview')
   }
-  if (hasPerm('approval:read')) {
+  if (hasPerm('approval:write')) {
     list.push('approvals')
   }
   if (hasPerm('contract:read')) {
@@ -425,7 +425,7 @@ async function loadOverview() {
 }
 
 async function loadApprovals() {
-  if (!hasPerm('approval:read')) {
+  if (!hasPerm('approval:write')) {
     return
   }
   errors.approvals = ''
@@ -439,7 +439,7 @@ async function loadApprovals() {
 }
 
 async function loadReviewQueue() {
-  if (!hasPerm('review:read')) {
+  if (!isLegal.value || !hasPerm('review:read')) {
     return
   }
   errors.reviewQueue = ''

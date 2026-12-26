@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -9,7 +11,7 @@ import lombok.Data;
  * 条款切分结果（review_clause）
  */
 @Data
-@TableName("review_clause")
+@TableName(value = "review_clause", autoResultMap = true)
 public class ReviewClause {
 
     @TableId(type = IdType.AUTO)
@@ -26,6 +28,7 @@ public class ReviewClause {
     private String clauseNo;
 
     /** 条款原文 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String clauseText;
 
     /** 起始位置 */

@@ -79,14 +79,14 @@ public class ModelOutputValidator {
 
         List<Long> ruleIds = new ArrayList<>();
         for (JsonNode id : matched) {
-            if (!id.isIntegralNumber()) {
+            if (!id.isIntegralNumber() || !id.canConvertToLong()) {
                 throw new SchemaViolationException("matchedRuleIds 项必须为整数");
             }
             long ruleId = id.asLong();
             if (!candidateRuleIds.contains(ruleId)) {
                 throw new SchemaViolationException("matchedRuleIds 包含非候选规则：" + ruleId);
             }
-            ruleIds.add(ruleId);
+            if (!ruleIds.contains(ruleId)) ruleIds.add(ruleId);
         }
         return new ModelOutput(elementResults, ruleIds);
     }

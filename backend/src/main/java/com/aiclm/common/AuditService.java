@@ -17,6 +17,12 @@ public class AuditService {
 
     private final AuditLogMapper auditLogMapper;
 
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void denied(String targetType, Long targetId, String detail) {
+        record(Consts.AUDIT_ACCESS_DENIED, targetType, targetId, detail);
+    }
+
     public void record(String action, String targetType, Long targetId, String detail) {
         Long userId = UserContextHolder.currentUserId();
         recordAs(userId, action, targetType, targetId, detail);

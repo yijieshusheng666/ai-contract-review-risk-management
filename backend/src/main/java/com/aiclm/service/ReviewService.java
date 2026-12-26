@@ -47,6 +47,8 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -76,6 +78,7 @@ public class ReviewService {
 
     private static final Logger log = LoggerFactory.getLogger(ReviewService.class);
 
+    private final TransactionTemplate transactions;
     private final ReviewTaskMapper taskMapper;
     private final ReviewClauseMapper clauseMapper;
     private final ReviewElementMapper elementMapper;
@@ -152,8 +155,9 @@ public class ReviewService {
     }
 
     /** 手动触发或重试预审（重复预审用于验证等级一致性） */
+    @Transactional
     public ReviewDetail startManually(Long contractId) {
-        Contract contract = requireContract(contractId);
+        Contract contract = contractMapper.lock(contractId);
         dataScopeService.assertContractAccess(contract);
         if (!List.of(Consts.AI_REVIEWING, Consts.LEGAL_REVIEW).contains(contract.getStatus())) {
             throw BizException.conflict("当前阶段不可触发预审，合同状态：" + contract.getStatus());
@@ -162,21 +166,20 @@ public class ReviewService {
         if (latest != null && List.of(Consts.REVIEW_PENDING, Consts.REVIEW_RUNNING).contains(latest.getStatus())) {
             throw BizException.conflict("审查任务正在进行中");
         }
+        if (latest != null && Consts.REVIEW_SUCCESS.equals(latest.getStatus())
+                && sortedRisks(latest.getId()).stream().anyMatch(item -> item.getReviewResult() != null)) {
+            throw BizException.conflict("已有人工复核意见，如需重新预审，请由法务编辑正文生成新版本");
+        }
         if (latest != null && Consts.REVIEW_MANUAL.equals(latest.getStatus())) {
             throw BizException.conflict("预审已转人工审查，请由法务直接复核");
         }
         ContractVersion version = requireCurrentVersion(contract);
-        int maxRetry = configService.getInt("review.max_retry", 2);
-        ReviewTask task;
+        // 每次尝试单独留痕，防止上一次的部分条款或风险污染本次结果。
+        ReviewTask task = createTask(contractId, version.getId());
         if (latest != null && Consts.REVIEW_FAILED.equals(latest.getStatus())
-                && latest.getRetryCount() != null && latest.getRetryCount() < maxRetry
                 && latest.getVersionId().equals(version.getId())) {
-            task = latest;
-            task.setStatus(Consts.REVIEW_PENDING);
-            task.setErrorMsg(null);
+            task.setRetryCount(latest.getRetryCount());
             taskMapper.updateById(task);
-        } else {
-            task = createTask(contractId, version.getId());
         }
         String from = contract.getStatus();
         contract.setStatus(Consts.AI_REVIEWING);
@@ -214,19 +217,7 @@ public class ReviewService {
         taskMapper.updateById(task);
         try {
             List<ClauseUnit> units = splitter.split(version.getContent());
-            for (ClauseUnit unit : units) {
-                ReviewClause clause = new ReviewClause();
-                clause.setReviewTaskId(taskId);
-                clause.setSeq(unit.seq());
-                clause.setClauseNo(unit.clauseNo());
-                clause.setClauseText(unit.text());
-                clause.setStartOffset(unit.startOffset());
-                clause.setEndOffset(unit.endOffset());
-                clause.setClauseType(unit.clauseType());
-                clause.setSemanticStatus(Consts.SEMANTIC_SKIPPED);
-                clauseMapper.insert(clause);
-            }
-
+            Map<Integer, String> semanticStates = new LinkedHashMap<>();
             List<ClauseRule> enabledRules = ruleMapper.selectList(
                     new QueryWrapper<ClauseRule>().eq("enabled", 1));
             Map<Long, ClauseRule> ruleById = enabledRules.stream()
@@ -245,83 +236,105 @@ public class ReviewService {
                 Semaphore semaphore = new Semaphore(Math.max(1, props.getLlm().getClauseConcurrency()));
                 List<CompletableFuture<ClauseModelResult>> futures = new ArrayList<>();
                 for (ClauseUnit unit : units) {
-                    futures.add(CompletableFuture.supplyAsync(
+                    try {
+                        futures.add(CompletableFuture.supplyAsync(
                             () -> analyzeClause(ownerId, unit, semanticRules, ruleById, sensitive, semaphore),
-                            clauseExecutor));
+                                clauseExecutor));
+                    } catch (java.util.concurrent.RejectedExecutionException full) {
+                        break;
+                    }
                 }
+                // 给确定性比对和结果落库预留时间，单个模型请求超时不丢弃规则结果。
+                long budget = Math.max(1L, props.getLlm().getTaskTimeoutSeconds() * 1000L
+                        - 3000L - (System.currentTimeMillis() - start));
                 try {
                     CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                            .get(props.getLlm().getTaskTimeoutSeconds(), TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    futures.forEach(f -> f.cancel(true));
-                    throw new IllegalStateException("整份合同预审超时（超过 "
-                            + props.getLlm().getTaskTimeoutSeconds() + " 秒）");
-                } catch (Exception e) {
-                    throw new IllegalStateException("预审执行失败：" + e.getMessage(), e);
+                            .get(budget, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException | java.util.concurrent.ExecutionException e) {
+                    log.warn("预审任务 {} 部分语义分析未完成，保留已完成结果", taskId);
                 }
                 for (CompletableFuture<ClauseModelResult> future : futures) {
+                    if (!future.isDone() || future.isCompletedExceptionally()) {
+                        future.cancel(true);
+                        continue;
+                    }
                     ClauseModelResult result = future.join();
                     elements.addAll(result.elements());
                     matched.addAll(result.matched());
-                    updateClauseSemanticStatus(taskId, result);
+                    semanticStates.put(result.unit().seq(), result.semanticStatus());
                 }
             }
-
             for (ClauseUnit unit : units) {
                 matched.addAll(ruleEngine.matchClauseRules(ruleModeRules, unit));
             }
             matched.addAll(ruleEngine.matchGroupAbsentRules(ruleModeRules, units));
             matched.addAll(ruleEngine.matchMissingRules(ruleModeRules, units));
 
-            List<RiskItem> riskItems = new ArrayList<>();
-            for (RuleEngine.MatchedRule hit : matched) {
-                RiskItem item = new RiskItem();
-                item.setReviewTaskId(taskId);
-                item.setClauseNo(hit.clauseNo());
-                item.setClauseText(hit.clauseText());
-                item.setRuleId(hit.rule().getId());
-                item.setRiskLevel(hit.rule().getRiskLevel());
-                item.setRiskDesc(hit.rule().getRiskDesc());
-                item.setSuggestion(hit.rule().getSuggestion());
-                // 法律依据随风险项落库快照：规则库后续调整依据不会改变历史审查结论的解释口径
-                item.setLegalBasis(hit.rule().getLegalBasis());
-                item.setBasisUrl(hit.rule().getSourceUrl());
-                riskItemMapper.insert(item);
-                riskItems.add(item);
-            }
-
-            Set<String> seen = new HashSet<>();
-            for (ElementExtractor.ElementResult element : elements) {
-                String key = element.clauseNo() + "|" + element.elementType() + "|" + element.elementValue();
-                if (!seen.add(key)) {
-                    continue;
+            transactions.executeWithoutResult(status -> {
+                for (ClauseUnit unit : units) {
+                    ReviewClause clause = new ReviewClause();
+                    clause.setReviewTaskId(taskId);
+                    clause.setSeq(unit.seq());
+                    clause.setClauseNo(unit.clauseNo());
+                    clause.setClauseText(unit.text());
+                    clause.setStartOffset(unit.startOffset());
+                    clause.setEndOffset(unit.endOffset());
+                    clause.setClauseType(unit.clauseType());
+                    clause.setSemanticStatus(semanticStates.getOrDefault(unit.seq(),
+                            modelAvailable ? Consts.SEMANTIC_FAILED : Consts.SEMANTIC_SKIPPED));
+                    clauseMapper.insert(clause);
                 }
-                ReviewElement entity = new ReviewElement();
-                entity.setReviewTaskId(taskId);
-                entity.setClauseNo(element.clauseNo());
-                entity.setElementType(element.elementType());
-                entity.setElementValue(element.elementValue());
-                entity.setSource(element.source());
-                elementMapper.insert(entity);
-            }
 
-            long elapsedSeconds = (System.currentTimeMillis() - start) / 1000;
-            if (elapsedSeconds > props.getLlm().getTaskTimeoutSeconds()) {
-                throw new IllegalStateException("整份合同预审超时（耗时 " + elapsedSeconds + " 秒）");
-            }
+                List<RiskItem> riskItems = new ArrayList<>();
+                for (RuleEngine.MatchedRule hit : matched) {
+                    RiskItem item = new RiskItem();
+                    item.setReviewTaskId(taskId);
+                    item.setClauseNo(hit.clauseNo());
+                    item.setClauseText(hit.clauseText());
+                    item.setRuleId(hit.rule().getId());
+                    item.setRiskLevel(hit.rule().getRiskLevel());
+                    item.setRiskDesc(hit.rule().getRiskDesc());
+                    item.setSuggestion(hit.rule().getSuggestion());
+                    // 法律依据随风险项落库快照：规则库后续调整依据不会改变历史审查结论的解释口径
+                    item.setLegalBasis(hit.rule().getLegalBasis());
+                    item.setBasisUrl(hit.rule().getSourceUrl());
+                    riskItemMapper.insert(item);
+                    riskItems.add(item);
+                }
 
-            int incomplete = countSemanticIncomplete(taskId);
-            task.setStatus(Consts.REVIEW_SUCCESS);
-            task.setSemanticAvailable(modelAvailable ? 1 : 0);
-            task.setFinishedAt(LocalDateTime.now());
-            task.setErrorMsg(null);
-            taskMapper.updateById(task);
+                Set<String> seen = new HashSet<>();
+                for (ElementExtractor.ElementResult element : elements) {
+                    String key = element.clauseNo() + "|" + element.elementType() + "|" + element.elementValue();
+                    if (!seen.add(key)) {
+                        continue;
+                    }
+                    ReviewElement entity = new ReviewElement();
+                    entity.setReviewTaskId(taskId);
+                    entity.setClauseNo(element.clauseNo());
+                    entity.setElementType(element.elementType());
+                    entity.setElementValue(element.elementValue());
+                    entity.setSource(element.source());
+                    elementMapper.insert(entity);
+                }
 
-            contract.setRiskLevel(maxLevel(riskItems));
-            routeAfterReview(contract, version, riskItems, modelAvailable, incomplete);
+                long elapsedSeconds = (System.currentTimeMillis() - start) / 1000;
+                if (elapsedSeconds > props.getLlm().getTaskTimeoutSeconds()) {
+                    throw new IllegalStateException("整份合同预审超时（耗时 " + elapsedSeconds + " 秒）");
+                }
+
+                int incomplete = countSemanticIncomplete(taskId);
+                task.setStatus(Consts.REVIEW_SUCCESS);
+                task.setSemanticAvailable(modelAvailable && incomplete == 0 ? 1 : 0);
+                task.setFinishedAt(LocalDateTime.now());
+                task.setErrorMsg(null);
+                taskMapper.updateById(task);
+
+                contract.setRiskLevel(maxLevel(riskItems));
+                routeAfterReview(contract, version, riskItems, modelAvailable && incomplete == 0, incomplete);
+            });
         } catch (Exception e) {
             log.warn("预审失败，合同 {}，原因：{}", contract.getId(), e.getMessage());
-            handleFailure(task, contract, e);
+            transactions.executeWithoutResult(status -> handleFailure(task, contract, e));
         }
     }
 
@@ -364,20 +377,14 @@ public class ReviewService {
         }
     }
 
-    private void updateClauseSemanticStatus(Long taskId, ClauseModelResult result) {
-        clauseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ReviewClause>()
-                .eq("review_task_id", taskId)
-                .eq("seq", result.unit().seq())
-                .set("semantic_status", result.semanticStatus()));
-    }
-
     private void handleFailure(ReviewTask task, Contract contract, Exception e) {
         int retries = (task.getRetryCount() == null ? 0 : task.getRetryCount()) + 1;
         int maxRetry = configService.getInt("review.max_retry", 2);
         task.setRetryCount(retries);
         task.setFinishedAt(LocalDateTime.now());
-        task.setErrorMsg(truncate(e.getMessage(), 900));
+        task.setErrorMsg(e instanceof BizException ? truncate(e.getMessage(), 900) : "预审未完成，请重试或联系管理员");
         if (retries > maxRetry) {
+            contract.setRiskLevel(Consts.RISK_HIGH);
             task.setStatus(Consts.REVIEW_MANUAL);
             taskMapper.updateById(task);
             String from = contract.getStatus();
@@ -396,7 +403,7 @@ public class ReviewService {
                                   boolean modelAvailable, int incomplete) {
         String from = contract.getStatus();
         String to;
-        if (fastChannelApplicable(contract, riskItems)) {
+        if (modelAvailable && incomplete == 0 && fastChannelApplicable(contract, riskItems)) {
             approvalService.createInstance(contract, version.getId());
             to = Consts.APPROVING;
         } else {
@@ -448,6 +455,9 @@ public class ReviewService {
                     .orderByDesc("id").last("limit 1"));
         } else {
             task = latestTask(contractId);
+            if (task != null && !task.getVersionId().equals(requireCurrentVersion(contract).getId())) {
+                throw BizException.notFound("当前合同版本暂无审查记录");
+            }
         }
         if (task == null) {
             throw BizException.notFound("该合同暂无审查记录");
@@ -481,6 +491,11 @@ public class ReviewService {
         if (task == null) {
             throw BizException.notFound("该合同暂无审查记录");
         }
+        if (!task.getVersionId().equals(requireCurrentVersion(contract).getId())
+                || !Consts.REVIEW_SUCCESS.equals(task.getStatus())) {
+            throw BizException.conflict("当前版本尚无完整的预审报告");
+        }
+        auditService.record(Consts.AUDIT_VIEW_CONTRACT, "contract", contractId, "下载审查报告");
         ContractVersion version = versionMapper.selectById(task.getVersionId());
         Party party = contract.getPartyId() == null ? null : partyMapper.selectById(contract.getPartyId());
         List<ReviewClause> clauses = clauseMapper.selectList(new QueryWrapper<ReviewClause>()
@@ -500,7 +515,7 @@ public class ReviewService {
         QueryWrapper<Contract> wrapper = new QueryWrapper<Contract>().eq("status", Consts.LEGAL_REVIEW);
         dataScopeService.applyScope(wrapper);
         wrapper.orderByAsc("updated_at");
-        Page<Contract> result = contractMapper.selectPage(new Page<>(page, size), wrapper);
+        Page<Contract> result = contractMapper.selectPage(new Page<>(Math.max(1, page), Math.max(1, Math.min(200, size))), wrapper);
         List<PendingReviewVO> list = new ArrayList<>();
         for (Contract contract : result.getRecords()) {
             ReviewTask task = latestTask(contract.getId());
@@ -520,13 +535,14 @@ public class ReviewService {
 
     // ---------- 人工复核 ----------
 
+    @Transactional
     public RiskItemVO reviewRiskItem(Long riskItemId, RiskReviewRequest request) {
         RiskItem item = riskItemMapper.selectById(riskItemId);
         if (item == null) {
             throw BizException.notFound("风险项不存在：" + riskItemId);
         }
         ReviewTask task = taskMapper.selectById(item.getReviewTaskId());
-        Contract contract = requireContract(task.getContractId());
+        Contract contract = contractMapper.lock(task.getContractId());
         dataScopeService.assertContractAccess(contract);
         if (!Consts.LEGAL_REVIEW.equals(contract.getStatus())) {
             throw BizException.conflict("当前不在法务复核阶段，无法复核风险项");
@@ -548,12 +564,13 @@ public class ReviewService {
             throw BizException.badRequest("修改必须填写修改后的条款文本");
         }
         item.setReviewResult(result);
-        item.setRejectReason(request.rejectReason());
-        item.setModifiedText(request.modifiedText());
+        item.setRejectReason(Consts.REVIEW_REJECTED.equals(result) ? request.rejectReason() : null);
+        item.setModifiedText(Consts.REVIEW_MODIFIED.equals(result) ? request.modifiedText() : null);
         item.setReviewerId(UserContextHolder.require().getUserId());
         item.setReviewedAt(LocalDateTime.now());
         riskItemMapper.updateById(item);
 
+        negativeSampleMapper.delete(new QueryWrapper<RuleNegativeSample>().eq("risk_item_id", item.getId()));
         if (Consts.REVIEW_REJECTED.equals(result) || Consts.REVIEW_MODIFIED.equals(result)) {
             RuleNegativeSample sample = new RuleNegativeSample();
             sample.setRuleId(item.getRuleId());
@@ -597,6 +614,7 @@ public class ReviewService {
 
     private String semanticNotice(ReviewTask task, int incomplete) {
         boolean available = task.getSemanticAvailable() != null && task.getSemanticAvailable() == 1;
+        if (Consts.REVIEW_MANUAL.equals(task.getStatus())) return "预审失败，已转人工审查，请法务主管核对全文并记录结论。";
         if (!available) {
             return "语义分析不可用：模型服务未配置或调用失败，本次审查已降级为规则审查，语义类条款未识别。";
         }

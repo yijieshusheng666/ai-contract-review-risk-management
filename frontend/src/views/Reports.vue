@@ -14,11 +14,11 @@
         <div v-if="errorMessage" class="error-box">{{ errorMessage }}</div>
         <div class="stat-row" style="margin-bottom: 0">
           <div class="stat-card">
-            <div class="stat-label">合同总数（{{ summary.year || year }} 年）</div>
+            <div class="stat-label">签署合同数（{{ summary.year || year }} 年）</div>
             <div class="stat-value">{{ summary.totalContracts }}</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">合同总金额（元）</div>
+            <div class="stat-label">签署合同总金额（元）</div>
             <div class="stat-value">{{ formatAmount(summary.totalAmount) }}</div>
           </div>
           <div class="stat-card">
@@ -136,6 +136,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { hasPerm } from '../session'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { CONTRACT_TYPES, RISK_LEVELS, formatAmount, labelOf, monthRange } from '../constants'
@@ -176,21 +177,28 @@ async function load() {
   }
 }
 
+function drillAnnual(filters) {
+  if (!hasPerm('contract:read')) return
+  router.push({ path: '/contracts', query: {
+    signDateFrom: summary.value.year + '-01-01', signDateTo: summary.value.year + '-12-31', ...filters
+  } })
+}
+
 function drillMonth(month) {
   const range = monthRange(month)
-  router.push({ path: '/contracts', query: { signDateFrom: range.from, signDateTo: range.to } })
+  drillAnnual({ signDateFrom: range.from, signDateTo: range.to })
 }
 
 function drillType(type) {
-  router.push({ path: '/contracts', query: { type } })
+  drillAnnual({ type })
 }
 
 function drillRisk(level) {
-  router.push({ path: '/contracts', query: { riskLevel: level } })
+  drillAnnual({ riskLevel: level })
 }
 
 function drillParty(partyName) {
-  router.push({ path: '/contracts', query: { partyName } })
+  drillAnnual({ partyName })
 }
 
 onMounted(load)

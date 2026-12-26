@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -10,7 +12,7 @@ import lombok.Data;
  * 风险项（risk_item）
  */
 @Data
-@TableName("risk_item")
+@TableName(value = "risk_item", autoResultMap = true)
 public class RiskItem {
 
     @TableId(type = IdType.AUTO)
@@ -24,6 +26,7 @@ public class RiskItem {
     private String clauseNo;
 
     /** 原文摘录 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String clauseText;
 
     /** 命中规则 */
@@ -42,12 +45,15 @@ public class RiskItem {
     private String reviewResult;
 
     /** 修改后的条款文本 */
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS,
+            typeHandler = ProtectedTextHandler.class)
     private String modifiedText;
 
     /** 复核人 */
     private Long reviewerId;
 
     /** 驳回理由 */
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String rejectReason;
 
     /** 复核时间 */

@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -11,7 +13,7 @@ import java.time.LocalDateTime;
  * 与官方示范文本的比对结果（baseline_diff）
  */
 @Data
-@TableName("baseline_diff")
+@TableName(value = "baseline_diff", autoResultMap = true)
 public class BaselineDiff {
 
     @TableId(type = IdType.AUTO)
@@ -46,6 +48,7 @@ public class BaselineDiff {
     private String clauseNo;
 
     /** 条款原文 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String clauseText;
 
     /** 差异类型：MISSING/DEVIATED/UNEQUAL/UNMARKED */

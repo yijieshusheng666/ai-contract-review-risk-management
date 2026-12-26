@@ -60,6 +60,12 @@ public class ContractController {
     private final AttachmentService attachmentService;
 
     @PreAuthorize("hasAuthority('contract:draft:write')")
+    @GetMapping("/parties")
+    public ApiResponse<List<com.aiclm.dto.ContractDtos.PartyOption>> parties() {
+        return ApiResponse.ok(contractService.parties());
+    }
+
+    @PreAuthorize("hasAuthority('contract:draft:write')")
     @PostMapping
     public ApiResponse<ContractDetail> create(@Valid @RequestBody CreateContractRequest request) {
         return ApiResponse.ok(contractService.create(request));
@@ -67,7 +73,7 @@ public class ContractController {
 
     @PreAuthorize("hasAuthority('contract:draft:write')")
     @PutMapping("/{id}")
-    public ApiResponse<ContractDetail> update(@PathVariable Long id, @RequestBody UpdateContractRequest request) {
+    public ApiResponse<ContractDetail> update(@PathVariable Long id, @Valid @RequestBody UpdateContractRequest request) {
         return ApiResponse.ok(contractService.update(id, request));
     }
 
@@ -105,6 +111,12 @@ public class ContractController {
     }
 
     @PreAuthorize("hasAuthority('approval:read')")
+    @GetMapping("/{id}/approval/history")
+    public ApiResponse<List<ApprovalDetail>> history(@PathVariable Long id) {
+        return ApiResponse.ok(approvalService.history(id));
+    }
+
+    @PreAuthorize("hasAuthority('approval:read')")
     @GetMapping("/{id}/approval")
     public ApiResponse<ApprovalDetail> approval(@PathVariable Long id) {
         return ApiResponse.ok(approvalService.detail(id));
@@ -123,6 +135,7 @@ public class ContractController {
     }
 
     /** 第三方签署平台回调，回写签署完成状态 */
+    @PreAuthorize("hasAuthority('seal:write')")
     @PostMapping("/{id}/sign-callback")
     public ApiResponse<ContractDetail> signCallback(@PathVariable Long id,
                                                     @Valid @RequestBody SignCallbackRequest request) {

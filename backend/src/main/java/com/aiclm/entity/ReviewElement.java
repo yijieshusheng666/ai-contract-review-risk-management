@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -9,7 +11,7 @@ import lombok.Data;
  * 条款要素字典（review_element）
  */
 @Data
-@TableName("review_element")
+@TableName(value = "review_element", autoResultMap = true)
 public class ReviewElement {
 
     @TableId(type = IdType.AUTO)
@@ -26,6 +28,7 @@ public class ReviewElement {
     private String elementType;
 
     /** 要素值 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String elementValue;
 
     /** RULE/MODEL */

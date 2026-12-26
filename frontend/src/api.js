@@ -1,6 +1,6 @@
 import { session, clearSession } from './session'
 
-const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080'
+const BASE = import.meta.env.VITE_API_BASE || window.location.origin
 
 let unauthorizedHandler = null
 
@@ -154,6 +154,7 @@ export const api = {
   },
 
   contracts: {
+    parties: () => request('GET', '/api/contracts/parties'),
     list: (query) => request('GET', '/api/contracts', { query }),
     detail: (id) => request('GET', '/api/contracts/' + id),
     create: (body) => request('POST', '/api/contracts', { body }),
@@ -164,6 +165,7 @@ export const api = {
       request('POST', '/api/contracts/' + id + '/review-pass', { body: { riskAcceptNote: riskAcceptNote || null } }),
     approve: (id, comment) => request('POST', '/api/contracts/' + id + '/approve', { body: { comment } }),
     reject: (id, comment) => request('POST', '/api/contracts/' + id + '/reject', { body: { comment } }),
+    approvalHistory: (id) => request('GET', '/api/contracts/' + id + '/approval/history'),
     approval: (id) => request('GET', '/api/contracts/' + id + '/approval'),
     seal: (id, body) => request('POST', '/api/contracts/' + id + '/seal', { body }),
     sign: (id, body) => request('POST', '/api/contracts/' + id + '/sign', { body }),

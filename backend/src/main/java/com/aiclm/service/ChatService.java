@@ -10,7 +10,6 @@ import com.aiclm.common.Consts;
 import com.aiclm.common.DateUtils;
 import com.aiclm.common.LegalConsts;
 import com.aiclm.common.UserContextHolder;
-import com.aiclm.config.AppProperties;
 import com.aiclm.dto.ChatDtos.AnalysisVO;
 import com.aiclm.dto.ChatDtos.AttachmentVO;
 import com.aiclm.dto.ChatDtos.ElementVO;
@@ -36,17 +35,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * 会话式合同分析
@@ -84,7 +78,7 @@ public class ChatService {
     private final RuleEngine ruleEngine;
     private final DocumentExtractor extractor;
     private final AuditService auditService;
-    private final AppProperties props;
+    private final FileStorage storage;
 
     // ---------- 会话 ----------
 
@@ -175,7 +169,7 @@ public class ChatService {
         ChatAttachment attachment = saveFile(sessionId, file, safeName, ext);
         // 抽取结果决定后续能否分析，状态与说明原样落库
         DocumentExtractor.ExtractResult result = extractor.extract(
-                Paths.get(attachment.getFilePath()), ext);
+                storage.resource("chat_" + sessionId, attachment.getFilePath()), ext);
         attachment.setExtractStatus(result.status());
         attachment.setExtractText(result.text());
         attachment.setExtractNote(result.note());
@@ -303,27 +297,18 @@ public class ChatService {
     // ---------- 内部工具 ----------
 
     private ChatAttachment saveFile(Long sessionId, MultipartFile file, String safeName, String ext) {
-        Path dir = Paths.get(props.getStorage().getRoot()).toAbsolutePath().normalize()
-                .resolve("chat_" + sessionId);
-        try {
-            Files.createDirectories(dir);
-            Path target = dir.resolve(UUID.randomUUID() + "_" + safeName);
-            file.transferTo(target.toFile());
-            ChatAttachment attachment = new ChatAttachment();
-            attachment.setSessionId(sessionId);
-            attachment.setFileName(safeName);
-            attachment.setFilePath(target.toAbsolutePath().toString());
-            attachment.setFileSize(file.getSize());
-            attachment.setContentType(file.getContentType());
-            attachment.setFileExt(ext);
-            attachment.setExtractStatus("PENDING");
-            attachment.setCharCount(0);
-            attachment.setUploadedBy(currentUserId());
-            attachmentMapper.insert(attachment);
-            return attachment;
-        } catch (IOException e) {
-            throw BizException.error("文件保存失败：" + e.getMessage());
-        }
+        ChatAttachment attachment = new ChatAttachment();
+        attachment.setSessionId(sessionId);
+        attachment.setFileName(safeName);
+        attachment.setFilePath(storage.save("chat_" + sessionId, file));
+        attachment.setFileSize(file.getSize());
+        attachment.setContentType(file.getContentType());
+        attachment.setFileExt(ext);
+        attachment.setExtractStatus("PENDING");
+        attachment.setCharCount(0);
+        attachment.setUploadedBy(currentUserId());
+        attachmentMapper.insert(attachment);
+        return attachment;
     }
 
     private ChatMessage appendMessage(ChatSession session, String role, String msgType, String content,

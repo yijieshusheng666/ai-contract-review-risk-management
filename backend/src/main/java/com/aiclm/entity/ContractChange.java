@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -12,7 +14,7 @@ import lombok.Data;
  * 合同变更与补充协议（contract_change）
  */
 @Data
-@TableName("contract_change")
+@TableName(value = "contract_change", autoResultMap = true)
 public class ContractChange {
 
     @TableId(type = IdType.AUTO)
@@ -29,6 +31,7 @@ public class ContractChange {
     private String title;
 
     /** 内容 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String content;
 
     /** 变更前金额 */

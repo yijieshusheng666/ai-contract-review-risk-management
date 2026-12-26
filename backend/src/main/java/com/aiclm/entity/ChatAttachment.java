@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -11,7 +13,7 @@ import lombok.Data;
  * extractStatus 如实反映抽取结果，失败时 extractNote 说明原因
  */
 @Data
-@TableName("chat_attachment")
+@TableName(value = "chat_attachment", autoResultMap = true)
 public class ChatAttachment {
 
     @TableId(type = IdType.AUTO)
@@ -40,6 +42,7 @@ public class ChatAttachment {
     private String extractStatus;
 
     /** 抽取出的合同正文 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String extractText;
 
     /** 抽取说明或失败原因 */

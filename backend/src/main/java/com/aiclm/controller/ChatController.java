@@ -99,6 +99,7 @@ public class ChatController {
      * 与 upload 的区别只是省掉建会话这一步，后端逻辑完全一致
      */
     @PreAuthorize("hasAuthority('chat:write')")
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/analyze")
     public ApiResponse<SessionDetail> analyzeDirectly(@RequestParam(required = false) String title,
                                                       @RequestPart("file") MultipartFile file) {

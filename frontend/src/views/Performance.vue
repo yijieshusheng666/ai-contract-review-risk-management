@@ -78,7 +78,7 @@
                 :class="{ 'row-marked': isOverdue(node) || node.abnormal === 1 }"
               >
                 <td class="nowrap">
-                  <router-link :to="'/contracts/' + node.contractId">{{ node.contractNo }}</router-link>
+                  <router-link v-if="hasPerm('contract:read')" :to="'/contracts/' + node.contractId">{{ node.contractNo }}</router-link><span v-else>{{ node.contractNo }}</span>
                 </td>
                 <td>{{ node.contractTitle }}</td>
                 <td>{{ node.nodeName }}</td>
@@ -98,9 +98,8 @@
                 <td>{{ node.finishNote || '-' }}</td>
                 <td class="nowrap">
                   <button
-                    v-if="canOperate(node)"
+                    v-if="node.status === 'PENDING' && canOperate(node)"
                     class="btn btn-sm"
-                    :disabled="node.status === 'FINISHED'"
                     @click="openUpdate(node)"
                   >
                     登记
@@ -151,7 +150,7 @@
               <tr v-for="alert in alerts" :key="alert.id">
                 <td class="nowrap">{{ labelOf(ALERT_LEVELS, alert.level) }}</td>
                 <td class="nowrap">
-                  <router-link :to="'/contracts/' + alert.contractId">{{ alert.contractNo }}</router-link>
+                  <router-link v-if="hasPerm('contract:read')" :to="'/contracts/' + alert.contractId">{{ alert.contractNo }}</router-link><span v-else>{{ alert.contractNo }}</span>
                 </td>
                 <td>{{ alert.nodeName }}</td>
                 <td class="nowrap">{{ labelOf(ALERT_CHANNELS, alert.channel) }}</td>
@@ -185,7 +184,7 @@
       <div class="form-item">
         <label class="form-label">节点状态</label>
         <select v-model="form.status" class="select">
-          <option v-for="item in NODE_STATUS" :key="item.value" :value="item.value">
+          <option v-for="item in NODE_STATUS.filter(item => item.value !== 'PENDING')" :key="item.value" :value="item.value">
             {{ item.label }}
           </option>
         </select>

@@ -1,6 +1,6 @@
 <template>
-  <div>
-    <div v-if="errorMessage" class="error-box">
+  <div ref="root">
+    <div v-if="errorMessage" role="alert" class="error-box">
       <div>{{ errorMessage }}</div>
       <ul v-if="allIssues.length" class="issue-list">
         <li v-for="(issue, index) in allIssues" :key="index">
@@ -69,7 +69,7 @@
           <div class="grid-2">
             <div class="form-item">
               <label class="form-label">合同类型</label>
-              <select v-model="type" class="select">
+              <select v-model="type" class="select" :disabled="source === 'TEMPLATE' && !!selectedTemplate">
                 <option value="">请选择</option>
                 <option v-for="item in CONTRACT_TYPES" :key="item.value" :value="item.value">
                   {{ item.label }}
@@ -86,22 +86,15 @@
 
           <div class="form-item">
             <label class="form-label">相对方</label>
-            <select v-if="!manualParty" v-model="partyId" class="select">
+            <select v-model="partyId" class="select" aria-label="相对方">
               <option value="">请选择相对方</option>
-              <option v-for="item in partyOptions" :key="item.id" :value="item.id">
-                {{ item.name }}
+              <option v-for="item in partyOptions" :key="item.id" :value="item.id" :disabled="item.blacklisted">
+                {{ item.name }}{{ item.blacklisted ? '（已列入黑名单）' : '' }}
               </option>
             </select>
-            <input
-              v-else
-              v-model="partyId"
-              class="input"
-              type="number"
-              placeholder="相对方主数据 ID"
-            />
-            <label class="checkbox" style="margin-top: 4px">
-              <input type="checkbox" v-model="manualParty" /> 手工输入相对方 ID
-            </label>
+            <div v-if="partyError" class="field-error" role="alert">
+              {{ partyError }} <button class="btn btn-sm" @click="loadParties">重试</button>
+            </div>
             <div v-if="errorOf('partyId')" class="field-error">{{ errorOf('partyId') }}</div>
           </div>
 
@@ -231,12 +224,13 @@ const props = defineProps({
 const emit = defineEmits(['saved', 'cancel'])
 
 const source = ref('TEMPLATE')
+const root = ref(null)
 const templates = ref([])
 const templateId = ref('')
 const title = ref('')
 const type = ref('')
 const partyId = ref('')
-const manualParty = ref(false)
+const partyError = ref('')
 const partyOptions = ref([])
 const amount = ref('')
 const startDate = ref('')
@@ -281,7 +275,7 @@ watch(
   (keys) => {
     const next = {}
     keys.forEach((key) => {
-      next[key] = extra[key] === undefined ? '' : extra[key]
+      next[key] = extra[key] ?? props.initial?.elements?.extra?.[key] ?? ''
     })
     Object.keys(extra).forEach((key) => delete extra[key])
     Object.assign(extra, next)
@@ -410,7 +404,7 @@ function addAcceptance() {
 
 function onTemplateChange() {
   const template = selectedTemplate.value
-  if (template && !type.value) {
+  if (template) {
     type.value = template.category
   }
 }
@@ -461,38 +455,24 @@ async function loadTemplates() {
     templates.value = await api.templates.list({})
   } catch (e) {
     templates.value = []
+    errorMessage.value = e.message
   }
 }
 
 async function loadParties() {
+  partyError.value = ''
   try {
-    const summary = await api.reports.summary()
-    partyOptions.value = (summary.partyConcentration || []).map((item) => ({
-      id: item.partyId,
-      name: item.partyName
-    }))
+    partyOptions.value = await api.contracts.parties()
+    if (!partyOptions.value.length) partyError.value = '暂无相对方，请先维护主数据'
   } catch (e) {
-    partyOptions.value = []
-  }
-  const contract = props.initial && props.initial.contract
-  if (contract && contract.partyId) {
-    const exists = partyOptions.value.some((item) => String(item.id) === String(contract.partyId))
-    if (!exists) {
-      partyOptions.value.unshift({
-        id: contract.partyId,
-        name: (props.initial.partyName || '相对方') + '（当前合同相对方）'
-      })
-    }
-  }
-  if (!partyOptions.value.length) {
-    manualParty.value = true
+    partyError.value = e.message
   }
 }
 
 function buildPayload() {
-  const baseExtra = (props.initial && props.initial.elements && props.initial.elements.extra) || {}
-  const extraPayload = { ...baseExtra }
-  extraKeys.value.forEach((key) => {
+  const extraPayload = {}
+  const keys = source.value === 'TEMPLATE' ? extraKeys.value : []
+  keys.forEach((key) => {
     extraPayload[key] = extra[key] === undefined ? '' : extra[key]
   })
   return {
@@ -500,21 +480,21 @@ function buildPayload() {
     type: type.value,
     templateId: source.value === 'TEMPLATE' && templateId.value ? Number(templateId.value) : null,
     partyId: partyId.value === '' || partyId.value === null ? null : Number(partyId.value),
-    amount: amount.value === '' ? null : Number(amount.value),
-    startDate: startDate.value || null,
-    expireDate: expireDate.value || null,
+    amount: amount.value === '' ? 0 : Number(amount.value),
+    startDate: startDate.value,
+    expireDate: expireDate.value,
     elements: {
       extra: extraPayload,
-      paymentPlan: filledRows(paymentPlan.value).map((row) => ({
+      paymentPlan: filledRows(showPayment.value ? paymentPlan.value : []).map((row) => ({
         ratio: row.ratio === '' ? null : Number(row.ratio),
         dueDate: row.dueDate || null,
         condition: row.condition || null
       })),
-      deliveryPlan: filledRows(deliveryPlan.value).map((row) => ({
+      deliveryPlan: filledRows(showDelivery.value ? deliveryPlan.value : []).map((row) => ({
         batch: row.batch || null,
         dueDate: row.dueDate || null
       })),
-      acceptancePlan: filledRows(acceptancePlan.value).map((row) => ({
+      acceptancePlan: filledRows(showAcceptance.value ? acceptancePlan.value : []).map((row) => ({
         standard: row.standard || null,
         dueDate: row.dueDate || null
       }))
@@ -526,6 +506,16 @@ function buildPayload() {
 async function submit() {
   errorMessage.value = ''
   localIssues.value = []
+  if (submitting.value) return
+  if (source.value === 'TEMPLATE' && !selectedTemplate.value) {
+    errorMessage.value = '请选择模板或切换至粘贴正文'
+    return
+  }
+  if (!partyId.value) {
+    localIssues.value = [{ field: 'partyId', message: '请选择相对方' }]
+    errorMessage.value = '请选择相对方'
+    return
+  }
   submitting.value = true
   try {
     const payload = buildPayload()
@@ -546,5 +536,9 @@ async function submit() {
 onMounted(async () => {
   initFromInitial()
   await Promise.all([loadTemplates(), loadParties()])
+  if (props.issues.length) {
+    const invalid = root.value?.querySelector('.field-error')?.closest('.form-item')?.querySelector('input, select, textarea')
+    invalid?.focus()
+  }
 })
 </script>

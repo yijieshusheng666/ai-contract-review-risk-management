@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -18,7 +20,7 @@ import java.time.LocalDateTime;
  * 不同用户各自维护自己的 Key，互不可见、互不影响。
  */
 @Data
-@TableName("llm_config")
+@TableName(value = "llm_config", autoResultMap = true)
 public class LlmConfig {
 
     @TableId(type = IdType.AUTO)
@@ -36,7 +38,8 @@ public class LlmConfig {
     /** 接口地址，可含 /chat/completions，也可只到 /v1，由服务层归一化 */
     private String baseUrl;
 
-    /** API Key，落库明文保存，接口返回时脱敏 */
+    /** API Key，配置 DATA_KEY 后加密保存，接口返回时脱敏 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String apiKey;
 
     /** 模型名称，如 gpt-4o、deepseek-chat */

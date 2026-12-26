@@ -121,7 +121,8 @@ public class LlmConfigService {
         config.setVerifyStatus(STATUS_UNVERIFIED);
         config.setVerifyNote(null);
         config.setVerifiedAt(null);
-        configMapper.updateById(config);
+        configMapper.update(config, new UpdateWrapper<LlmConfig>().eq("id", id)
+                .set("verify_note", null).set("verified_at", null));
         return toVO(configMapper.selectById(id));
     }
 
@@ -291,8 +292,19 @@ public class LlmConfigService {
         if (!StringUtils.hasText(request.model())) {
             throw BizException.badRequest("模型名称不能为空");
         }
-        if (!request.baseUrl().trim().toLowerCase(Locale.ROOT).startsWith("http")) {
-            throw BizException.badRequest("接口地址需以 http:// 或 https:// 开头");
+        try {
+            URI uri = URI.create(request.baseUrl().trim());
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null
+                    || uri.getFragment() != null || !("https".equalsIgnoreCase(uri.getScheme())
+                    || "http".equalsIgnoreCase(uri.getScheme()))) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException e) {
+            throw BizException.badRequest("请填写有效的 HTTP 或 HTTPS 接口地址，不含账号、查询参数或片段");
+        }
+        if (!isCreate && !request.baseUrl().trim().equals(config.getBaseUrl())
+                && (!StringUtils.hasText(request.apiKey()) || request.apiKey().contains("****"))) {
+            throw BizException.badRequest("修改接口地址时请重新输入 API Key");
         }
         config.setName(StringUtils.hasText(request.name()) ? request.name().trim()
                 : request.model().trim());

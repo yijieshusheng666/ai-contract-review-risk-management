@@ -167,7 +167,11 @@ public class AlertService {
                 alert.setContent(content);
                 alert.setStatus(Consts.ALERT_PENDING);
                 alert.setRetryCount(0);
-                alertMapper.insert(alert);
+                try {
+                    alertMapper.insert(alert);
+                } catch (org.springframework.dao.DuplicateKeyException alreadyScheduled) {
+                    continue;
+                }
                 attempt(alert, true);
                 created++;
             }
@@ -268,8 +272,8 @@ public class AlertService {
         if (contract.getPerformanceAbnormal() != null && contract.getPerformanceAbnormal() == 1) {
             return;
         }
-        contract.setPerformanceAbnormal(1);
-        contractMapper.updateById(contract);
+        contractMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Contract>()
+                .eq("id", contract.getId()).eq("status", Consts.PERFORMING).set("performance_abnormal", 1));
         auditService.recordAs(null, Consts.AUDIT_EDIT, "contract", contract.getId(),
                 "履约节点逾期，合同标记为履约异常");
     }

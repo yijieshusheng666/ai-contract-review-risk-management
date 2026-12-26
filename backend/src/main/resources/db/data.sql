@@ -40,6 +40,11 @@ INSERT INTO sys_role (id, code, name, data_scope, permissions, remark) VALUES
  'contract:read,approval:read,approval:write,performance:read,report:read,export:write,notify:read',
  '审批路由要求二百万元以上合同增加分管领导，角色表未定义该角色，按最小权限补充');
 
+UPDATE sys_role
+SET permissions = CONCAT(permissions, ',chat:read,chat:write')
+WHERE code IN ('LEGAL_DIRECTOR', 'LEGAL_REVIEWER', 'CONTRACT_OPERATOR', 'ADMIN')
+  AND permissions NOT LIKE '%chat:read%';
+
 -- ---------- 账号（密码 123456 的 BCrypt 哈希） ----------
 INSERT INTO sys_user (id, username, password, operation_password, real_name, dept_id, post, email, status) VALUES
 (1, 'operator1', '$2b$10$MhQtKO3kHMortAFBhJzjt.VSMx9kBvvNFzsBhN7Tw5JiNGDV9Kvme', '$2b$10$MhQtKO3kHMortAFBhJzjt.VSMx9kBvvNFzsBhN7Tw5JiNGDV9Kvme', '张伟', 2, '销售经理', 'zhangwei@aiclm.com', 'ENABLED'),

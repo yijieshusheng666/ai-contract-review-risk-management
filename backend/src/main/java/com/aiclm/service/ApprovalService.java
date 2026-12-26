@@ -49,6 +49,8 @@ public class ApprovalService {
     private final ApprovalNodeMapper nodeMapper;
     private final ContractMapper contractMapper;
     private final OrgService orgService;
+    private final DataScopeService dataScopeService;
+    private final com.aiclm.security.LoginUserLoader loginUserLoader;
     private final AuditService auditService;
     private final NotificationService notificationService;
 
@@ -62,11 +64,13 @@ public class ApprovalService {
 
     public RouteVO saveRoute(Long id, RouteSaveRequest request) {
         for (RouteNodeSpec spec : request.nodes()) {
+            if (spec == null || spec.seq() == null || spec.seq() <= 0 || spec.nodeName() == null
+                    || spec.nodeName().isBlank() || (!Consts.MODE_SERIAL.equals(spec.mode())
+                    && !Consts.MODE_PARALLEL.equals(spec.mode()))) {
+                throw BizException.badRequest("请填写审批节点名称、正整数顺序和 SERIAL 或 PARALLEL 模式");
+            }
             if (spec.approverRole() == null || !orgService.roleExists(spec.approverRole())) {
                 throw BizException.badRequest("审批角色不存在：" + spec.approverRole());
-            }
-            if (spec.seq() == null) {
-                throw BizException.badRequest("审批节点必须指定顺序 seq");
             }
         }
         ApprovalRoute route = id == null ? new ApprovalRoute() : routeMapper.selectById(id);
@@ -106,6 +110,10 @@ public class ApprovalService {
         List<RouteNodeSpec> specs = JsonUtils.fromJson(matched.getNodes(),
                 new TypeReference<List<RouteNodeSpec>>() {
                 });
+        if (specs == null || specs.isEmpty() || (Consts.RISK_HIGH.equals(contract.getRiskLevel())
+                && specs.stream().noneMatch(spec -> "LEGAL_DIRECTOR".equals(spec.approverRole())))) {
+            throw BizException.conflict("审批链不能为空，高风险合同必须包含法务主管");
+        }
         ApprovalInstance instance = new ApprovalInstance();
         instance.setContractId(contract.getId());
         instance.setVersionId(versionId);
@@ -119,7 +127,13 @@ public class ApprovalService {
             if (approvers.isEmpty()) {
                 throw BizException.conflict("审批节点未匹配到审批人：" + spec.nodeName());
             }
-            boolean parallel = approvers.size() > 1;
+            boolean parallel = Consts.MODE_PARALLEL.equals(spec.mode());
+            approvers = approvers.stream().sorted(java.util.Comparator.comparing(SysUser::getId))
+                    .filter(u -> eligible(u.getId(), contract))
+                    .limit(parallel ? Long.MAX_VALUE : 1L).toList();
+            if (approvers.isEmpty()) {
+                throw BizException.conflict("节点没有可处理本合同的审批人：" + spec.nodeName());
+            }
             for (SysUser approver : approvers) {
                 ApprovalNode node = new ApprovalNode();
                 node.setInstanceId(instance.getId());
@@ -170,12 +184,10 @@ public class ApprovalService {
 
     @Transactional
     public ApprovalDetail approve(Long contractId, String comment) {
-        Contract contract = requireContract(contractId);
+        Contract contract = contractMapper.lock(contractId);
+        dataScopeService.assertContractAccess(contract);
         ApprovalInstance instance = runningInstance(contractId);
         ApprovalNode node = currentNodeOf(contractId, instance);
-        if (node.getDelegateUntil() != null && node.getDelegateUntil().isBefore(LocalDateTime.now())) {
-            throw BizException.conflict("委托已过期，请由原审批人处理");
-        }
         node.setStatus(Consts.NODE_APPROVED);
         node.setAction(Consts.ACTION_APPROVE);
         node.setComment(comment);
@@ -203,7 +215,8 @@ public class ApprovalService {
 
     @Transactional
     public ApprovalDetail reject(Long contractId, String comment) {
-        Contract contract = requireContract(contractId);
+        Contract contract = contractMapper.lock(contractId);
+        dataScopeService.assertContractAccess(contract);
         ApprovalInstance instance = runningInstance(contractId);
         ApprovalNode node = currentNodeOf(contractId, instance);
         node.setStatus(Consts.NODE_REJECTED);
@@ -221,6 +234,10 @@ public class ApprovalService {
 
         String from = contract.getStatus();
         contract.setStatus(Consts.DRAFT);
+        contract.setRiskLevel(null);
+        contract.setRiskAcceptNote(null);
+        contract.setRiskAcceptBy(null);
+        contract.setRiskAcceptAt(null);
         contractMapper.updateById(contract);
         auditService.record(Consts.AUDIT_APPROVAL, "approval_node", node.getId(),
                 "审批驳回（合同 " + contract.getContractNo() + "，节点 " + node.getNodeName() + "）");
@@ -233,11 +250,13 @@ public class ApprovalService {
     }
 
     /** 转办：仅可转办给同部门同角色人员 */
+    @Transactional
     public NodeVO transfer(Long nodeId, TransferRequest request) {
         ApprovalNode node = requirePendingNode(nodeId);
         assertActor(node);
         SysUser current = orgService.requireUser(node.getApproverId());
         SysUser target = orgService.requireUser(request.toUserId());
+        validateTarget(node, target);
         if (!current.getDeptId().equals(target.getDeptId())) {
             throw BizException.badRequest("仅可转办给同部门人员");
         }
@@ -255,10 +274,15 @@ public class ApprovalService {
     }
 
     /** 委托：指定代理人并设定有效期 */
+    @Transactional
     public NodeVO delegate(Long nodeId, DelegateRequest request) {
         ApprovalNode node = requirePendingNode(nodeId);
         assertActor(node);
         SysUser target = orgService.requireUser(request.toUserId());
+        validateTarget(node, target);
+        if (!DateUtils.parseDateTime(request.until(), "until").isAfter(LocalDateTime.now())) {
+            throw BizException.badRequest("委托有效期必须晚于当前时间");
+        }
         node.setDelegateFromId(node.getApproverId());
         node.setApproverId(target.getId());
         node.setDelegateUntil(DateUtils.parseDateTime(request.until(), "until"));
@@ -269,11 +293,17 @@ public class ApprovalService {
     }
 
     /** 临时加签：在当前节点追加审批人，全部通过后方可进入下一节点 */
+    @Transactional
     public NodeVO addSigner(Long contractId, AddSignerRequest request) {
-        Contract contract = requireContract(contractId);
+        Contract contract = contractMapper.lock(contractId);
+        dataScopeService.assertContractAccess(contract);
         ApprovalInstance instance = runningInstance(contractId);
         ApprovalNode current = currentNodeOf(contractId, instance);
         SysUser target = orgService.requireUser(request.userId());
+        if (!eligible(target.getId(), contract) || nodesOf(instance.getId()).stream()
+                .anyMatch(n -> current.getSeq().equals(n.getSeq()) && target.getId().equals(effectiveActor(n)))) {
+            throw BizException.badRequest("加签人无权审批本合同或已在当前环节");
+        }
         ApprovalNode node = new ApprovalNode();
         node.setInstanceId(instance.getId());
         node.setSeq(current.getSeq());
@@ -292,12 +322,50 @@ public class ApprovalService {
 
     // ---------- 查询 ----------
 
+    private boolean eligible(Long userId, Contract contract) {
+        var login = loginUserLoader.load(userId);
+        return login != null && login.hasPerm(com.aiclm.common.Perms.APPROVAL_WRITE)
+                && dataScopeService.canAccess(login, contract);
+    }
+
+    private void validateTarget(ApprovalNode node, SysUser target) {
+        Contract contract = requireContract(instanceMapper.selectById(node.getInstanceId()).getContractId());
+        if (!eligible(target.getId(), contract) || nodesOf(node.getInstanceId()).stream()
+                .anyMatch(n -> node.getSeq().equals(n.getSeq()) && target.getId().equals(effectiveActor(n)))) {
+            throw BizException.badRequest("目标用户无权审批本合同或已在当前环节");
+        }
+        if (node.getDelegateFromId() != null && node.getDelegateUntil() != null
+                && node.getDelegateUntil().isAfter(LocalDateTime.now())) {
+            throw BizException.conflict("委托期间不能再次转办或委托");
+        }
+    }
+
+    private Long effectiveActor(ApprovalNode node) {
+        if (Consts.NODE_PENDING.equals(node.getStatus()) && node.getDelegateFromId() != null
+                && node.getDelegateUntil() != null && !node.getDelegateUntil().isAfter(LocalDateTime.now())) {
+            return node.getDelegateFromId();
+        }
+        return node.getApproverId();
+    }
+
     public ApprovalDetail detail(Long contractId) {
+        dataScopeService.assertContractAccess(requireContract(contractId));
         ApprovalInstance instance = instanceMapper.selectOne(new QueryWrapper<ApprovalInstance>()
                 .eq("contract_id", contractId).orderByDesc("id").last("limit 1"));
         if (instance == null) {
             throw BizException.notFound("该合同暂无审批实例");
         }
+        return toDetail(instance);
+    }
+
+    public List<ApprovalDetail> history(Long contractId) {
+        dataScopeService.assertContractAccess(requireContract(contractId));
+        return instanceMapper.selectList(new QueryWrapper<ApprovalInstance>()
+                .eq("contract_id", contractId).orderByDesc("id")).stream().map(this::toDetail).toList();
+    }
+
+    private ApprovalDetail toDetail(ApprovalInstance instance) {
+        Long contractId = instance.getContractId();
         ApprovalRoute route = routeMapper.selectById(instance.getRouteId());
         return new ApprovalDetail(instance.getId(), contractId, instance.getStatus(),
                 route == null ? null : route.getName(), DateUtils.format(instance.getStartedAt()),
@@ -315,11 +383,12 @@ public class ApprovalService {
     public PageResult<PendingApprovalVO> pendingForCurrentUser(int page, int size) {
         Long userId = UserContextHolder.require().getUserId();
         List<ApprovalNode> pending = nodeMapper.selectList(new QueryWrapper<ApprovalNode>()
-                .eq("approver_id", userId)
+                .and(w -> w.eq("approver_id", userId).or().eq("delegate_from_id", userId))
                 .eq("status", Consts.NODE_PENDING)
                 .orderByAsc("id"));
         List<PendingApprovalVO> all = new ArrayList<>();
         for (ApprovalNode node : pending) {
+            if (!userId.equals(effectiveActor(node))) continue;
             ApprovalInstance instance = instanceMapper.selectById(node.getInstanceId());
             if (instance == null || !Consts.INSTANCE_RUNNING.equals(instance.getStatus())) {
                 continue;
@@ -330,14 +399,15 @@ public class ApprovalService {
                 continue;
             }
             Contract contract = contractMapper.selectById(instance.getContractId());
-            if (contract == null) {
+            if (contract == null || !dataScopeService.canAccess(UserContextHolder.require(), contract)) {
                 continue;
             }
             all.add(new PendingApprovalVO(node.getId(), contract.getId(), contract.getContractNo(),
                     contract.getTitle(), contract.getType(), contract.getAmount(), contract.getRiskLevel(),
                     node.getNodeName(), node.getSeq(), DateUtils.format(instance.getStartedAt())));
         }
-        int from = Math.max(0, (page - 1) * size);
+        size = Math.max(1, Math.min(200, size));
+        int from = (int) Math.min(all.size(), (Math.max(1, page) - 1L) * size);
         int to = Math.min(all.size(), from + size);
         List<PendingApprovalVO> list = from >= all.size() ? List.of() : all.subList(from, to);
         return new PageResult<>(all.size(), list);
@@ -378,12 +448,14 @@ public class ApprovalService {
             throw BizException.conflict("当前没有待处理节点");
         }
         Long userId = UserContextHolder.require().getUserId();
-        return nodes.stream()
+        ApprovalNode node = nodes.stream()
                 .filter(n -> n.getSeq().equals(currentSeq))
                 .filter(n -> Consts.NODE_PENDING.equals(n.getStatus()))
-                .filter(n -> userId.equals(n.getApproverId()))
+                .filter(n -> userId.equals(effectiveActor(n)))
                 .findFirst()
                 .orElseThrow(() -> BizException.forbidden("当前节点无您的审批任务"));
+        node.setApproverId(userId);
+        return node;
     }
 
     private Integer currentSeq(List<ApprovalNode> nodes) {
@@ -412,7 +484,8 @@ public class ApprovalService {
     }
 
     private ApprovalNode requirePendingNode(Long nodeId) {
-        ApprovalNode node = nodeMapper.selectById(nodeId);
+        ApprovalNode node = nodeMapper.selectOne(new QueryWrapper<ApprovalNode>()
+                .eq("id", nodeId).last("FOR UPDATE"));
         if (node == null) {
             throw BizException.notFound("审批节点不存在：" + nodeId);
         }
@@ -433,9 +506,11 @@ public class ApprovalService {
 
     private void assertActor(ApprovalNode node) {
         Long userId = UserContextHolder.require().getUserId();
-        if (!userId.equals(node.getApproverId())) {
+        dataScopeService.assertContractAccess(requireContract(instanceMapper.selectById(node.getInstanceId()).getContractId()));
+        if (!userId.equals(effectiveActor(node))) {
             throw BizException.forbidden("仅当前审批人可执行该操作");
         }
+        node.setApproverId(userId);
     }
 
     private Contract requireContract(Long contractId) {
@@ -456,7 +531,7 @@ public class ApprovalService {
 
     private NodeVO toNodeVO(ApprovalNode node) {
         return new NodeVO(node.getId(), node.getSeq(), node.getNodeType(), node.getNodeName(),
-                node.getApproverRole(), node.getApproverId(), orgService.userName(node.getApproverId()),
+                node.getApproverRole(), effectiveActor(node), orgService.userName(effectiveActor(node)),
                 node.getMode(), node.getStatus(), node.getAction(), node.getComment(),
                 DateUtils.format(node.getActedAt()), DateUtils.format(node.getDelegateUntil()), node.getEscalated());
     }

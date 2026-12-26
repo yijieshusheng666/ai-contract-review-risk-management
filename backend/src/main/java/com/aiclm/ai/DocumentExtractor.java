@@ -13,8 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import org.springframework.core.io.Resource;
 import java.util.Locale;
 import java.util.Set;
 
@@ -58,7 +57,7 @@ public class DocumentExtractor {
      * @param path 已落盘的文件
      * @param ext  小写扩展名
      */
-    public ExtractResult extract(Path path, String ext) {
+    public ExtractResult extract(Resource path, String ext) {
         String extension = ext == null ? "" : ext.toLowerCase(Locale.ROOT);
         try {
             if (TEXT_EXTENSIONS.contains(extension)) {
@@ -82,20 +81,20 @@ public class DocumentExtractor {
                     "不支持的文件类型：" + (extension.isEmpty() ? "未知" : extension)
                             + "。支持 PDF、DOCX、DOC、TXT、MD。", 0);
         } catch (Exception e) {
-            log.warn("文档抽取失败：{}，原因：{}", path.getFileName(), e.getMessage());
+            log.warn("文档抽取失败：{}，原因：{}", path.getFilename(), e.getMessage());
             return new ExtractResult(STATUS_FAILED, null, "文件解析失败：" + describe(e), 0);
         }
     }
 
     // ---------- 各格式实现 ----------
 
-    private ExtractResult plainText(Path path) throws Exception {
-        String text = Files.readString(path, StandardCharsets.UTF_8);
+    private ExtractResult plainText(Resource path) throws Exception {
+        String text = path.getContentAsString(StandardCharsets.UTF_8);
         return success(text, "按 UTF-8 文本读取");
     }
 
-    private ExtractResult pdf(Path path) throws Exception {
-        try (PDDocument document = Loader.loadPDF(path.toFile())) {
+    private ExtractResult pdf(Resource path) throws Exception {
+        try (PDDocument document = Loader.loadPDF(path.getContentAsByteArray())) {
             if (document.isEncrypted()) {
                 return new ExtractResult(STATUS_FAILED, null,
                         "该 PDF 已加密，无法抽取文本。请提供未加密版本，或先另存为可复制的 PDF。", 0);
@@ -114,8 +113,8 @@ public class DocumentExtractor {
         }
     }
 
-    private ExtractResult docx(Path path) throws Exception {
-        try (InputStream in = Files.newInputStream(path);
+    private ExtractResult docx(Resource path) throws Exception {
+        try (InputStream in = path.getInputStream();
              XWPFDocument document = new XWPFDocument(in);
              XWPFWordExtractor extractor = new XWPFWordExtractor(document)) {
             String text = extractor.getText();
@@ -126,8 +125,8 @@ public class DocumentExtractor {
         }
     }
 
-    private ExtractResult doc(Path path) throws Exception {
-        try (InputStream in = Files.newInputStream(path);
+    private ExtractResult doc(Resource path) throws Exception {
+        try (InputStream in = path.getInputStream();
              HWPFDocument document = new HWPFDocument(in);
              WordExtractor extractor = new WordExtractor(document)) {
             String text = extractor.getText();

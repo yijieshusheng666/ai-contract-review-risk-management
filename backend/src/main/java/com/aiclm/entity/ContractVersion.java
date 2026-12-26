@@ -1,5 +1,7 @@
 package com.aiclm.entity;
 
+import com.aiclm.security.ProtectedTextHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -10,7 +12,7 @@ import lombok.Data;
  * 合同版本（contract_version）
  */
 @Data
-@TableName("contract_version")
+@TableName(value = "contract_version", autoResultMap = true)
 public class ContractVersion {
 
     @TableId(type = IdType.AUTO)
@@ -24,9 +26,11 @@ public class ContractVersion {
     private Integer versionNo;
 
     /** 正文 */
+    @TableField(typeHandler = ProtectedTextHandler.class)
     private String content;
 
     /** 来源模板 */
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private Long templateId;
 
     /** 是否冻结 */

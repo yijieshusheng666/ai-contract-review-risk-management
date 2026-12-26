@@ -149,7 +149,7 @@
             {{ showKey ? '隐藏' : '显示' }}
           </button>
         </div>
-        <div v-if="form.id" class="form-hint">留空则沿用已保存的 Key，不会清空。</div>
+        <div v-if="form.id" class="form-hint">接口地址不变时可留空沿用已保存的 Key。变更地址须重新输入。</div>
       </div>
 
       <div class="form-item">

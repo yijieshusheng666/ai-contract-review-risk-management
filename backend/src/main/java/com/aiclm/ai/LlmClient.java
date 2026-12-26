@@ -57,7 +57,8 @@ public class LlmClient {
     }
 
     /** 鉴权信息快照，避免一次审查内多次查库 */
-    private record Endpoint(String baseUrl, String apiKey, String model, int timeoutMs, boolean jsonMode) {
+    private record Endpoint(String baseUrl, String apiKey, String model, int timeoutMs, boolean jsonMode,
+                            java.math.BigDecimal temperature, Integer maxTokens) {
     }
 
     /**
@@ -75,13 +76,13 @@ public class LlmClient {
         if (db != null && StringUtils.hasText(db.getApiKey()) && StringUtils.hasText(db.getBaseUrl())) {
             return new Endpoint(LlmConfigService.chatEndpoint(db.getBaseUrl()), db.getApiKey(),
                     db.getModel(), db.getTimeoutMs() == null ? 60000 : db.getTimeoutMs(),
-                    db.getJsonMode() != null && db.getJsonMode() == 1);
+                    db.getJsonMode() != null && db.getJsonMode() == 1, db.getTemperature(), db.getMaxTokens());
         }
         AppProperties.Llm yml = props.getLlm();
         if (yml != null && yml.isEnabled() && StringUtils.hasText(yml.getApiKey())
                 && StringUtils.hasText(yml.getBaseUrl())) {
             return new Endpoint(LlmConfigService.chatEndpoint(yml.getBaseUrl()), yml.getApiKey(),
-                    yml.getModel(), yml.getReadTimeoutMs() > 0 ? yml.getReadTimeoutMs() : 60000, true);
+                    yml.getModel(), yml.getReadTimeoutMs() > 0 ? yml.getReadTimeoutMs() : 60000, true, java.math.BigDecimal.ZERO, null);
         }
         return null;
     }
@@ -109,7 +110,8 @@ public class LlmClient {
         String userPrompt = buildUserPrompt(clauseText, candidates);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", endpoint.model());
-        body.put("temperature", 0);
+        body.put("temperature", endpoint.temperature());
+        if (endpoint.maxTokens() != null) body.put("max_tokens", endpoint.maxTokens());
         if (endpoint.jsonMode()) {
             body.put("response_format", Map.of("type", "json_object"));
         }

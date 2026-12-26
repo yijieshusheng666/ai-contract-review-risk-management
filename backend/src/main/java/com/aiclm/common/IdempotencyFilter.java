@@ -4,7 +4,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -21,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 本期为单实例内存实现，多实例部署时应替换为 Redis 等共享存储。
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 10)
+@Order(0) // 由 Spring Security 完成认证和 CORS 处理后再读取用户上下文
 public class IdempotencyFilter extends OncePerRequestFilter {
 
     private static final String HEADER = "Idempotency-Key";
@@ -44,8 +43,10 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             return;
         }
         sweep();
-        String storeKey = method + "|" + uri + "|" + key;
-        Entry existing = store.get(storeKey);
+        var user = UserContextHolder.require();
+        String storeKey = user.getUserId() + "|" + user.getDeptId() + "|" + user.getDataScope()
+                + "|" + user.getPermissions() + "|" + method + "|" + uri + "|" + key;
+        Entry existing = store.putIfAbsent(storeKey, Entry.inProgress());
         if (existing != null) {
             if (existing.inProgress) {
                 writeError(response, 409, ApiResponse.CODE_CONFLICT, "相同幂等键的请求正在处理中，请勿重复提交");
@@ -57,12 +58,15 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             response.getWriter().write(existing.body);
             return;
         }
-        store.put(storeKey, Entry.inProgress());
         ContentCachingResponseWrapper wrapper = new ContentCachingResponseWrapper(response);
         try {
             chain.doFilter(request, wrapper);
             String body = new String(wrapper.getContentAsByteArray(), StandardCharsets.UTF_8);
-            store.put(storeKey, Entry.done(wrapper.getStatus(), body));
+            if (wrapper.getStatus() >= 200 && wrapper.getStatus() < 300) {
+                store.put(storeKey, Entry.done(wrapper.getStatus(), body));
+            } else {
+                store.remove(storeKey);
+            }
         } catch (Exception e) {
             store.remove(storeKey);
             throw e;
@@ -78,8 +82,8 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         if (!"POST".equals(method) && !"PUT".equals(method) && !"PATCH".equals(method) && !"DELETE".equals(method)) {
             return false;
         }
-        // 登录与刷新令牌属于鉴权前置流程，第三方签署平台回调由平台保证幂等
-        return !uri.startsWith("/api/auth/") && !uri.endsWith("/sign-callback");
+        // 登录与刷新令牌属于鉴权前置流程
+        return !uri.startsWith("/api/auth/");
     }
 
     private void sweep() {

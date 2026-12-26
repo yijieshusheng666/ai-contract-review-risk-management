@@ -181,9 +181,9 @@ CREATE TABLE IF NOT EXISTS rule_negative_sample (
     id            BIGINT PRIMARY KEY AUTO_INCREMENT,
     rule_id       BIGINT        NOT NULL,
     risk_item_id  BIGINT        NOT NULL,
-    clause_text   TEXT          NULL,
+    clause_text MEDIUMTEXT NULL,
     reject_reason VARCHAR(1000) NULL,
-    modified_text TEXT          NULL,
+    modified_text MEDIUMTEXT NULL,
     created_by    BIGINT        NULL,
     created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='规则负样本池（驳回理由与修改后条款文本）';
@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS contract (
     expire_date          DATE         NULL COMMENT '履行终止日',
     effective_date       DATE         NULL COMMENT '生效日',
     risk_level           VARCHAR(20)  NULL COMMENT 'AI 审查最高风险等级',
-    elements             TEXT         NULL COMMENT '合同要素 JSON',
+    elements MEDIUMTEXT NULL COMMENT '合同要素 JSON',
     performance_abnormal TINYINT      NOT NULL DEFAULT 0 COMMENT '履约异常标记',
     risk_accept_note     VARCHAR(1000) NULL COMMENT '带风险通过的风险接受说明',
     risk_accept_by       BIGINT       NULL,
@@ -234,7 +234,7 @@ CREATE TABLE IF NOT EXISTS contract_version (
     id          BIGINT PRIMARY KEY AUTO_INCREMENT,
     contract_id BIGINT   NOT NULL,
     version_no  INT      NOT NULL,
-    content     TEXT     NOT NULL,
+    content MEDIUMTEXT NOT NULL,
     template_id BIGINT   NULL,
     frozen      TINYINT  NOT NULL DEFAULT 0 COMMENT '提交预审后冻结',
     created_by  BIGINT   NOT NULL,
@@ -259,7 +259,7 @@ CREATE TABLE IF NOT EXISTS contract_change (
     contract_id   BIGINT         NOT NULL,
     change_type   VARCHAR(30)    NOT NULL COMMENT 'AMOUNT/TERM/NODE/TERMINATION/SUPPLEMENT',
     title         VARCHAR(200)   NOT NULL,
-    content       TEXT           NULL,
+    content MEDIUMTEXT NULL,
     amount_before DECIMAL(18, 2) NULL,
     amount_after  DECIMAL(18, 2) NULL,
     expire_before DATE           NULL,
@@ -289,7 +289,7 @@ CREATE TABLE IF NOT EXISTS review_clause (
     review_task_id  BIGINT      NOT NULL,
     seq             INT         NOT NULL,
     clause_no       VARCHAR(50) NULL,
-    clause_text     TEXT        NOT NULL,
+    clause_text MEDIUMTEXT NOT NULL,
     start_offset    INT         NOT NULL,
     end_offset      INT         NOT NULL,
     clause_type     VARCHAR(50) NULL,
@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS review_element (
     review_task_id BIGINT        NOT NULL,
     clause_no      VARCHAR(50)   NULL,
     element_type   VARCHAR(50)   NOT NULL COMMENT 'SUBJECT/OBJECT/AMOUNT/PAYMENT_METHOD/LIABILITY/DISPUTE',
-    element_value  VARCHAR(1000) NOT NULL,
+    element_value MEDIUMTEXT NOT NULL,
     source         VARCHAR(20)   NOT NULL COMMENT 'RULE/MODEL'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='条款要素字典';
 
@@ -309,7 +309,7 @@ CREATE TABLE IF NOT EXISTS risk_item (
     id             BIGINT PRIMARY KEY AUTO_INCREMENT,
     review_task_id BIGINT        NOT NULL,
     clause_no      VARCHAR(50)   NULL,
-    clause_text    TEXT          NULL,
+    clause_text MEDIUMTEXT NULL,
     rule_id        BIGINT        NOT NULL,
     risk_level     VARCHAR(20)   NOT NULL,
     risk_desc      VARCHAR(1000) NOT NULL,
@@ -317,7 +317,7 @@ CREATE TABLE IF NOT EXISTS risk_item (
     legal_basis    VARCHAR(1000) NULL COMMENT '命中时的法律依据快照',
     basis_url      VARCHAR(500)  NULL COMMENT '依据来源链接快照',
     review_result  VARCHAR(20)   NULL COMMENT 'ACCEPTED/MODIFIED/REJECTED',
-    modified_text  TEXT          NULL,
+    modified_text MEDIUMTEXT NULL,
     reviewer_id    BIGINT        NULL,
     reject_reason  VARCHAR(1000) NULL,
     reviewed_at    DATETIME      NULL
@@ -334,7 +334,7 @@ CREATE TABLE IF NOT EXISTS baseline_diff (
     rule_id            BIGINT       NULL COMMENT '基准规则 ID',
     rule_type          VARCHAR(30)  NOT NULL COMMENT 'REQUIRED/EQUALITY/SEAL/HIGHLIGHT',
     clause_no          VARCHAR(50)  NULL,
-    clause_text        TEXT         NULL,
+    clause_text MEDIUMTEXT NULL,
     diff_type          VARCHAR(20)  NOT NULL COMMENT 'MISSING 缺失/DEVIATED 偏离/UNEQUAL 不对等/UNMARKED 未标注',
     risk_level         VARCHAR(20)  NOT NULL,
     diff_desc          VARCHAR(1000) NOT NULL,
@@ -494,7 +494,7 @@ CREATE TABLE IF NOT EXISTS llm_config (
     name          VARCHAR(100) NOT NULL COMMENT '配置名称，如 生产环境-GPT4o',
     provider      VARCHAR(50)  NOT NULL DEFAULT 'custom' COMMENT '供应商标识：openai/deepseek/qwen/custom 等，仅作展示与预设',
     base_url      VARCHAR(500) NOT NULL COMMENT '接口地址，含 /chat/completions 或仅到 /v1',
-    api_key       VARCHAR(1000) NOT NULL COMMENT 'API Key，接口返回时脱敏',
+    api_key MEDIUMTEXT NOT NULL COMMENT 'API Key，接口返回时脱敏',
     model         VARCHAR(150) NOT NULL COMMENT '模型名称，如 gpt-4o、deepseek-chat',
     temperature   DECIMAL(3, 2) NOT NULL DEFAULT 0.00 COMMENT '采样温度，审查场景建议 0',
     max_tokens    INT          NOT NULL DEFAULT 2048 COMMENT '单次响应最大 token 数',
@@ -521,7 +521,7 @@ CREATE INDEX idx_risk_item_task ON risk_item (review_task_id);
 CREATE INDEX idx_approval_instance_contract ON approval_instance (contract_id);
 CREATE INDEX idx_approval_node_instance ON approval_node (instance_id);
 CREATE INDEX idx_performance_node_contract ON performance_node (contract_id);
-CREATE INDEX idx_alert_record_node ON alert_record (node_id);
+CREATE UNIQUE INDEX uk_alert_delivery ON alert_record (node_id, level, receiver_id, channel);
 CREATE INDEX idx_notification_receiver ON notification (receiver_id);
 CREATE INDEX idx_audit_log_user ON audit_log (user_id);
 CREATE INDEX idx_audit_log_created ON audit_log (created_at);

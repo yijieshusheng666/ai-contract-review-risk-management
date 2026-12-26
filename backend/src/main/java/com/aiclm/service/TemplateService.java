@@ -83,12 +83,19 @@ public class TemplateService {
             template.setApplicableScope(request.applicableScope());
         }
         if (request.status() != null && !request.status().isBlank()) {
+            if (!Set.of("ENABLED", "DISABLED").contains(request.status())) {
+                throw BizException.badRequest("模板状态无效");
+            }
             template.setStatus(request.status());
         }
         if (request.officialTemplateId() != null) {
             bindOfficialTemplate(template, request.officialTemplateId() <= 0 ? null : request.officialTemplateId());
         }
         if (request.baselineFlag() != null) {
+            if (!Set.of(0, 1).contains(request.baselineFlag())
+                    || (request.baselineFlag() == 1 && template.getOfficialTemplateId() == null)) {
+                throw BizException.badRequest("启用比对基准需要先关联示范文本");
+            }
             template.setBaselineFlag(request.baselineFlag());
         }
         templateMapper.updateById(template);

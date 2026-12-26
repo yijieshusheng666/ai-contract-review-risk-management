@@ -65,14 +65,20 @@ public class PerformanceService {
 
         if (elements != null && elements.paymentPlan() != null) {
             int index = 1;
+            BigDecimal allocated = BigDecimal.ZERO;
+            BigDecimal cumulativeRatio = BigDecimal.ZERO;
             for (PaymentPlanItem item : elements.paymentPlan()) {
                 PerformanceNode node = baseNode(contract, Consts.PERF_PAYMENT,
                         "付款节点" + index++ + "（" + (item.ratio() == null ? "" : item.ratio().toPlainString())
                                 + "%）", item.dueDate(), policy);
                 node.setRatio(item.ratio());
                 if (contract.getAmount() != null && item.ratio() != null) {
-                    node.setAmount(contract.getAmount().multiply(item.ratio())
-                            .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
+                    // 按累计比例舍入到分，再取差额，避免各期合计偏离总金额。
+                    cumulativeRatio = cumulativeRatio.add(item.ratio());
+                    BigDecimal cumulativeAmount = contract.getAmount().multiply(cumulativeRatio)
+                            .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+                    node.setAmount(cumulativeAmount.subtract(allocated));
+                    allocated = cumulativeAmount;
                 }
                 nodes.add(node);
             }
@@ -139,8 +145,9 @@ public class PerformanceService {
     }
 
     /** 履约节点维护：新增节点 */
+    @Transactional
     public NodeVO createNode(Long contractId, NodeCreateRequest request) {
-        Contract contract = requireContract(contractId);
+        Contract contract = contractMapper.lock(contractId);
         dataScopeService.assertContractAccess(contract);
         if (!Consts.PERFORMING.equals(contract.getStatus())) {
             throw BizException.conflict("仅履约中的合同可维护节点");
@@ -151,6 +158,7 @@ public class PerformanceService {
         node.setNodeName(request.nodeName());
         node.setDueDate(DateUtils.parseDate(request.dueDate(), "dueDate"));
         node.setAmount(request.amount());
+        if (request.ownerId() != null) orgService.requireUser(request.ownerId());
         node.setOwnerId(request.ownerId() == null ? contract.getOwnerId() : request.ownerId());
         node.setStatus(Consts.PERF_PENDING);
         node.setRemindPolicy(request.remindPolicy() == null ? defaultPolicy() : request.remindPolicy());
@@ -164,12 +172,20 @@ public class PerformanceService {
     @Transactional
     public NodeVO updateNode(Long nodeId, NodeUpdateRequest request) {
         PerformanceNode node = requireNode(nodeId);
-        Contract contract = requireContract(node.getContractId());
+        Contract contract = contractMapper.lock(node.getContractId());
+        node = nodeMapper.selectOne(new QueryWrapper<PerformanceNode>().eq("id", nodeId).last("FOR UPDATE"));
         dataScopeService.assertContractAccess(contract);
         var user = UserContextHolder.require();
+        if (!Consts.PERFORMING.equals(contract.getStatus()) || !Consts.PERF_PENDING.equals(node.getStatus())) {
+            throw BizException.conflict("仅可处理履约中合同的待处理节点");
+        }
         boolean owner = node.getOwnerId().equals(user.getUserId());
         if (!owner && !user.hasPerm(Perms.PERFORMANCE_WRITE)) {
             throw BizException.forbidden("仅节点责任人或财务人员可登记");
+        }
+        if (request.ownerId() != null) orgService.requireUser(request.ownerId());
+        if (request.dueDate() != null && request.dueDate().isBlank()) {
+            throw BizException.badRequest("履约日期不能为空");
         }
         if (request.dueDate() != null) {
             node.setDueDate(DateUtils.parseDate(request.dueDate(), "dueDate"));
@@ -197,13 +213,17 @@ public class PerformanceService {
             } else if (Consts.PERF_CANCELLED.equals(request.status())) {
                 node.setStatus(Consts.PERF_CANCELLED);
             } else {
-                node.setStatus(request.status());
+                throw BizException.badRequest("节点状态只能变更为完成或取消");
             }
         }
         nodeMapper.updateById(node);
 
-        if (Consts.PERF_FINISHED.equals(node.getStatus())) {
-            List<PerformanceNode> nodes = listByContract(contract.getId());
+        List<PerformanceNode> nodes = listByContract(contract.getId());
+        boolean overdue = nodes.stream().anyMatch(n -> Consts.PERF_PENDING.equals(n.getStatus())
+                && n.getDueDate().isBefore(LocalDate.now()));
+        contract.setPerformanceAbnormal(overdue ? 1 : 0);
+        contractMapper.updateById(contract);
+        if (!Consts.PERF_PENDING.equals(node.getStatus())) {
             boolean allDone = nodes.stream().noneMatch(n -> Consts.PERF_PENDING.equals(n.getStatus()));
             if (allDone && !notificationService.exists(Consts.NOTIFY_ARCHIVE_READY, "contract", contract.getId(),
                     contract.getOwnerId())) {
@@ -223,21 +243,55 @@ public class PerformanceService {
                 .set("status", Consts.PERF_CANCELLED));
     }
 
-    /** 变更联动：按新金额重算未完成付款节点金额、更新到期节点、追加新节点 */
-    @Transactional
-    public void applyChange(Contract contract, List<NodeCreateRequest> newNodes) {
-        List<PerformanceNode> nodes = listByContract(contract.getId());
+    /** 变更时保留实付和手工指定金额，按未完成分期的相对比例分摊余额。 */
+    static List<PerformanceNode> reallocatePayments(BigDecimal total, List<PerformanceNode> nodes) {
+        BigDecimal balance = total;
+        BigDecimal weights = BigDecimal.ZERO;
+        List<PerformanceNode> pending = new ArrayList<>();
         for (PerformanceNode node : nodes) {
-            if (!Consts.PERF_PENDING.equals(node.getStatus())) {
+            if (!Consts.PERF_PAYMENT.equals(node.getNodeType()) || Consts.PERF_CANCELLED.equals(node.getStatus())) {
                 continue;
             }
-            if (Consts.PERF_PAYMENT.equals(node.getNodeType()) && node.getRatio() != null
-                    && contract.getAmount() != null) {
-                node.setAmount(contract.getAmount().multiply(node.getRatio())
-                        .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
-                nodeMapper.updateById(node);
+            if (Consts.PERF_PENDING.equals(node.getStatus()) && node.getRatio() != null && node.getRatio().signum() > 0) {
+                pending.add(node);
+                weights = weights.add(node.getRatio());
+            } else if (node.getAmount() != null) {
+                balance = balance.subtract(node.getAmount());
             }
-            if (Consts.PERF_EXPIRY.equals(node.getNodeType()) && contract.getExpireDate() != null) {
+        }
+        if (balance.signum() < 0) {
+            throw BizException.badRequest("新合同金额低于已付金额与固定付款金额合计");
+        }
+        BigDecimal cumulative = BigDecimal.ZERO;
+        BigDecimal allocated = BigDecimal.ZERO;
+        for (PerformanceNode node : pending) {
+            cumulative = cumulative.add(node.getRatio());
+            BigDecimal amount = balance.multiply(cumulative).divide(weights, 2, RoundingMode.HALF_UP);
+            node.setAmount(amount.subtract(allocated));
+            allocated = amount;
+        }
+        return pending;
+    }
+
+    @Transactional
+    public void applyChange(Contract contract, List<NodeCreateRequest> newNodes, boolean recalculate) {
+        List<PerformanceNode> nodes = listByContract(contract.getId());
+        if (recalculate) {
+            BigDecimal total = contract.getAmount();
+            if (newNodes != null) {
+                for (NodeCreateRequest item : newNodes) {
+                    if (Consts.PERF_PAYMENT.equals(item.nodeType()) && item.amount() != null) {
+                        total = total.subtract(item.amount());
+                    }
+                }
+            }
+            for (PerformanceNode payment : reallocatePayments(total, nodes)) {
+                nodeMapper.updateById(payment);
+            }
+        }
+        for (PerformanceNode node : nodes) {
+            if (Consts.PERF_PENDING.equals(node.getStatus()) && Consts.PERF_EXPIRY.equals(node.getNodeType())
+                    && contract.getExpireDate() != null && !contract.getExpireDate().equals(node.getDueDate())) {
                 node.setDueDate(contract.getExpireDate());
                 nodeMapper.updateById(node);
             }
@@ -273,7 +327,7 @@ public class PerformanceService {
         int size = query.size() == null || query.size() < 1 ? 20 : Math.min(query.size(), 200);
         Page<PerformanceNode> result = nodeMapper.selectPage(new Page<>(page, size), wrapper);
         if (result.getRecords().isEmpty()) {
-            return new PageResult<>(0, List.of());
+            return new PageResult<>(result.getTotal(), List.of());
         }
         Map<Long, Contract> contracts = contractMapper.selectBatchIds(
                         result.getRecords().stream().map(PerformanceNode::getContractId).collect(Collectors.toSet()))

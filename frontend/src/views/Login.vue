@@ -26,7 +26,7 @@
         </button>
       </form>
 
-      <div class="login-hint">
+      <div v-if="showDemo" class="login-hint">
         演示账号：operator1（经办人）、depthead_sales（部门负责人）、legal1（法务审核员）、legal_head（法务主管）、finance（财务）、admin（管理员）、leader（分管领导）。登录密码与操作密码均为 123456。
       </div>
     </div>
@@ -42,6 +42,7 @@ import { saveSession } from '../session'
 const route = useRoute()
 const router = useRouter()
 
+const showDemo = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO === 'true'
 const username = ref('')
 const password = ref('')
 const submitting = ref(false)

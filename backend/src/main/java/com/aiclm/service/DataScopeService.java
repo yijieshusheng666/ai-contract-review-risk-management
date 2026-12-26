@@ -33,7 +33,7 @@ public class DataScopeService {
     public void assertContractAccess(Contract contract) {
         LoginUser user = UserContextHolder.require();
         if (!canAccess(user, contract)) {
-            auditService.record(Consts.AUDIT_ACCESS_DENIED, "contract", contract.getId(),
+            auditService.denied("contract", contract.getId(),
                     "数据范围越权访问合同：" + contract.getContractNo());
             throw BizException.forbidden("无权限访问该合同");
         }

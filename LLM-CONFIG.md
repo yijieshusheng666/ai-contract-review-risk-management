@@ -70,7 +70,7 @@ https://api.deepseek.com/v1/chat/completions   → 原样使用
 | `name` | 配置名称，用于区分环境 |
 | `provider` | 供应商标识，仅作展示 |
 | `base_url` | 接口地址 |
-| `api_key` | API Key（**落库明文**，接口返回脱敏） |
+| `api_key` | API Key（设置 DATA_KEY 时加密保存，接口返回脱敏） |
 | `model` | 模型名称 |
 | `temperature` | 采样温度，默认 0 保证可复现 |
 | `max_tokens` | 单次响应上限 |
@@ -84,7 +84,7 @@ https://api.deepseek.com/v1/chat/completions   → 原样使用
 
 ### 关于 API Key 的安全处理
 
-- 落库为明文：服务端需要用原始 Key 发请求，加密存储需要额外的密钥管理，当前按内网部署前提处理
+- 配置独立的 DATA_KEY 后，新写入的密钥将加密保存。旧明文配置需要重新保存。更换模型地址时须重新输入 API Key。详见 README。
 - 接口返回**一律脱敏**（`sk-1****klmn`），前端拿不到明文
 - 编辑时 Key 输入框留空表示"不修改"，避免把脱敏值（含 `****`）误存回库
 - 生产环境建议改用环境变量注入（`app.llm.api-key`），或在数据库层加密

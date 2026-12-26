@@ -16,6 +16,9 @@ public final class ContractDtos {
     private ContractDtos() {
     }
 
+    public record PartyOption(Long id, String name, boolean blacklisted) {
+    }
+
     /** 付款节点：比例（百分比）、约定日期、付款条件 */
     public record PaymentPlanItem(BigDecimal ratio, String dueDate, String condition) {
     }
@@ -29,17 +32,17 @@ public final class ContractDtos {
     }
 
     /** 合同要素：自由文本要素 + 三类节点计划 */
-    public record ContractElements(Map<String, String> extra, List<PaymentPlanItem> paymentPlan,
-                                   List<DeliveryPlanItem> deliveryPlan, List<AcceptancePlanItem> acceptancePlan) {
+    public record ContractElements(Map<String, String> extra, List<@NotNull PaymentPlanItem> paymentPlan,
+                                   List<@NotNull DeliveryPlanItem> deliveryPlan, List<@NotNull AcceptancePlanItem> acceptancePlan) {
     }
 
-    public record CreateContractRequest(@NotBlank String title, @NotBlank String type, Long templateId,
-                                        @NotNull Long partyId, BigDecimal amount, String startDate,
-                                        String expireDate, ContractElements elements, String content) {
+    public record CreateContractRequest(@NotBlank @jakarta.validation.constraints.Size(max = 200) String title, @NotBlank String type, Long templateId,
+                                        @NotNull Long partyId, @jakarta.validation.constraints.Digits(integer = 16, fraction = 2) BigDecimal amount, String startDate,
+                                        String expireDate, @jakarta.validation.Valid ContractElements elements, String content) {
     }
 
-    public record UpdateContractRequest(String title, String type, Long templateId, Long partyId, BigDecimal amount,
-                                        String startDate, String expireDate, ContractElements elements,
+    public record UpdateContractRequest(String title, String type, Long templateId, Long partyId, @jakarta.validation.constraints.Digits(integer = 16, fraction = 2) BigDecimal amount,
+                                        String startDate, String expireDate, @jakarta.validation.Valid ContractElements elements,
                                         String content) {
     }
 
@@ -60,7 +63,7 @@ public final class ContractDtos {
     }
 
     public record ContractDetail(Contract contract, String partyName, String partyContact, String ownerName,
-                                 String deptName, String content, ContractElements elements,
+                                 String deptName, String content, @jakarta.validation.Valid ContractElements elements,
                                  List<String> placeholders, List<VersionVO> versions, String latestReviewStatus,
                                  Integer pendingRiskCount, String approvalStatus, List<String> allowedActions) {
     }

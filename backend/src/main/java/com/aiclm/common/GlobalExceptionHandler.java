@@ -76,11 +76,26 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(ApiResponse.CODE_UNAUTHORIZED, "未登录或令牌已失效", null));
     }
 
+    @ExceptionHandler({org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
+            org.springframework.web.bind.MissingRequestHeaderException.class,
+            org.springframework.web.multipart.support.MissingServletRequestPartException.class,
+            org.springframework.dao.DataIntegrityViolationException.class})
+    public ResponseEntity<ApiResponse<Object>> handleBadInput(Exception e) {
+        log.warn("参数或数据约束校验失败：{}", e.getClass().getSimpleName());
+        return ResponseEntity.badRequest().body(ApiResponse.fail(ApiResponse.CODE_BAD_REQUEST,
+                "请检查必填参数、数值范围和是否重复提交", null));
+    }
+
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Object>> handleNotFound() {
+        return ResponseEntity.status(404).body(ApiResponse.fail(404, "接口不存在", null));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Object>> handleOther(Exception e) {
         log.error("系统异常", e);
         return ResponseEntity.status(500)
-                .body(ApiResponse.fail(ApiResponse.CODE_ERROR, "系统内部错误：" + e.getMessage(), null));
+                .body(ApiResponse.fail(ApiResponse.CODE_ERROR, "系统内部错误，请联系管理员查看日志", null));
     }
 
     private FieldIssue toIssue(FieldError error) {

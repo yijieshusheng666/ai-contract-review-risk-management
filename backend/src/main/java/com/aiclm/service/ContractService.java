@@ -89,6 +89,13 @@ public class ContractService {
 
     // ---------- 起草与修改 ----------
 
+    public List<com.aiclm.dto.ContractDtos.PartyOption> parties() {
+        return partyMapper.selectList(new QueryWrapper<Party>().orderByAsc("id")).stream()
+                .map(p -> new com.aiclm.dto.ContractDtos.PartyOption(p.getId(), p.getName(),
+                        Integer.valueOf(1).equals(p.getBlacklistFlag())))
+                .toList();
+    }
+
     @Transactional
     public ContractDetail create(CreateContractRequest request) {
         Party party = requireParty(request.partyId());
@@ -103,7 +110,6 @@ public class ContractService {
             }
         }
         Contract contract = new Contract();
-        contract.setContractNo(generateContractNo());
         contract.setTitle(request.title());
         contract.setType(request.type());
         contract.setAmount(request.amount() == null ? BigDecimal.ZERO : request.amount());
@@ -116,7 +122,10 @@ public class ContractService {
         contract.setExpireDate(DateUtils.parseDate(request.expireDate(), "expireDate"));
         contract.setElements(JsonUtils.toJson(request.elements() == null ? emptyElements() : request.elements()));
         contract.setPerformanceAbnormal(0);
+        contract.setContractNo("DRAFT-" + java.util.UUID.randomUUID());
         contractMapper.insert(contract);
+        contract.setContractNo(generateContractNo(contract.getId()));
+        contractMapper.updateById(contract);
 
         String content;
         if (template != null) {
@@ -143,7 +152,7 @@ public class ContractService {
 
     @Transactional
     public ContractDetail update(Long id, UpdateContractRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         assertOwner(contract);
         assertEditable(contract);
@@ -171,8 +180,16 @@ public class ContractService {
         contract.setElements(JsonUtils.toJson(elements));
 
         ContractVersion current = requireCurrentVersion(contract);
-        Long templateId = request.templateId() != null ? request.templateId() : current.getTemplateId();
+        Long templateId = request.templateId() != null ? request.templateId()
+                : request.content() != null ? null : current.getTemplateId();
+        if (templateId == null && request.content() != null && request.content().isBlank()) {
+            throw BizException.badRequest("合同正文不能为空");
+        }
         Template template = templateId == null ? null : templateMapper.selectById(templateId);
+        if (templateId != null && (template == null || (!templateId.equals(current.getTemplateId())
+                && !"ENABLED".equals(template.getStatus())))) {
+            throw BizException.badRequest("模板不存在或已停用");
+        }
         String content;
         if (template != null) {
             content = render(template.getContent(), buildRenderMap(contract, elements, party));
@@ -207,7 +224,7 @@ public class ContractService {
     /** 法务直接编辑条款：形成新版本并重新触发机器预审 */
     @Transactional
     public ContractDetail updateContentByLegal(Long id, ContentUpdateRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         if (!Consts.LEGAL_REVIEW.equals(contract.getStatus())) {
             throw BizException.conflict("仅法务复核阶段可编辑条款");
@@ -216,6 +233,9 @@ public class ContractService {
         ContractVersion next = new ContractVersion();
         next.setContractId(contract.getId());
         next.setVersionNo(contract.getCurrentVersion() + 1);
+        if (!TemplateService.extractPlaceholders(request.content()).isEmpty()) {
+            throw BizException.badRequest("请替换正文中的全部占位符");
+        }
         next.setContent(request.content());
         next.setTemplateId(current.getTemplateId());
         next.setFrozen(1);
@@ -239,7 +259,7 @@ public class ContractService {
 
     @Transactional
     public ContractDetail submit(Long id) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         assertOwner(contract);
         if (!Consts.DRAFT.equals(contract.getStatus())) {
@@ -249,6 +269,9 @@ public class ContractService {
         List<FieldIssue> issues = validate(contract, version);
         if (!issues.isEmpty()) {
             throw BizException.validation(issues);
+        }
+        if (Integer.valueOf(1).equals(version.getFrozen())) {
+            throw BizException.conflict("合同已被退回，请编辑并保存新版本后再提交");
         }
         version.setFrozen(1);
         versionMapper.updateById(version);
@@ -264,6 +287,16 @@ public class ContractService {
     }
 
     /** 要素校验：必备要素非空、金额大于零、起止日期先后、付款比例合计 100%、相对方存在且非黑名单 */
+    private void validateDueDate(List<FieldIssue> issues, String field, String name, String date) {
+        try {
+            if (DateUtils.parseDate(date, field) == null) {
+                issues.add(new FieldIssue(field, name + "约定日期不能为空"));
+            }
+        } catch (BizException ex) {
+            issues.add(new FieldIssue(field, name + "日期无效，请检查年月日"));
+        }
+    }
+
     public List<FieldIssue> validate(Contract contract, ContractVersion version) {
         List<FieldIssue> issues = new ArrayList<>();
         if (contract.getTitle() == null || contract.getTitle().isBlank()) {
@@ -286,6 +319,13 @@ public class ContractService {
         boolean datesRequired = template == null || placeholders.contains("履行起始日")
                 || placeholders.contains("履行终止日");
 
+        if (template != null && !template.getCategory().equals(contract.getType())) {
+            issues.add(new FieldIssue("type", "合同类型应与所选模板一致"));
+        }
+        if (!Set.of(Consts.TYPE_PURCHASE, Consts.TYPE_SALES, Consts.TYPE_SERVICE, Consts.TYPE_LEASE,
+                Consts.TYPE_CONFIDENTIAL, Consts.TYPE_LABOR, Consts.TYPE_FOREIGN).contains(contract.getType())) {
+            issues.add(new FieldIssue("type", "请选择有效合同类型"));
+        }
         if (amountRequired && (contract.getAmount() == null
                 || contract.getAmount().compareTo(BigDecimal.ZERO) <= 0)) {
             issues.add(new FieldIssue("amount", "合同金额必须大于零"));
@@ -311,7 +351,7 @@ public class ContractService {
             }
         }
 
-        if (paymentRequired) {
+        if (paymentRequired || (elements.paymentPlan() != null && !elements.paymentPlan().isEmpty())) {
             List<PaymentPlanItem> plan = elements.paymentPlan();
             if (plan == null || plan.isEmpty()) {
                 issues.add(new FieldIssue("paymentPlan", "付款计划不能为空"));
@@ -324,9 +364,7 @@ public class ContractService {
                     } else {
                         total = total.add(item.ratio());
                     }
-                    if (item.dueDate() == null || item.dueDate().isBlank()) {
-                        issues.add(new FieldIssue("paymentPlan[" + i + "].dueDate", "付款约定日期不能为空"));
-                    }
+                    validateDueDate(issues, "paymentPlan[" + i + "].dueDate", "付款", item.dueDate());
                 }
                 if (total.compareTo(new BigDecimal("100")) != 0) {
                     issues.add(new FieldIssue("paymentPlan",
@@ -337,25 +375,19 @@ public class ContractService {
         if (elements.deliveryPlan() != null) {
             for (int i = 0; i < elements.deliveryPlan().size(); i++) {
                 DeliveryPlanItem item = elements.deliveryPlan().get(i);
-                if (item.dueDate() == null || item.dueDate().isBlank()) {
-                    issues.add(new FieldIssue("deliveryPlan[" + i + "].dueDate", "交付约定日期不能为空"));
-                }
+                validateDueDate(issues, "deliveryPlan[" + i + "].dueDate", "交付", item.dueDate());
             }
         }
         if (elements.acceptancePlan() != null) {
             for (int i = 0; i < elements.acceptancePlan().size(); i++) {
                 AcceptancePlanItem item = elements.acceptancePlan().get(i);
-                if (item.dueDate() == null || item.dueDate().isBlank()) {
-                    issues.add(new FieldIssue("acceptancePlan[" + i + "].dueDate", "验收约定日期不能为空"));
-                }
+                validateDueDate(issues, "acceptancePlan[" + i + "].dueDate", "验收", item.dueDate());
             }
         }
 
-        if (template != null) {
-            List<String> remaining = TemplateService.extractPlaceholders(version.getContent());
-            if (!remaining.isEmpty()) {
-                issues.add(new FieldIssue("content", "正文存在未替换的占位符：" + String.join("、", remaining)));
-            }
+        List<String> remaining = TemplateService.extractPlaceholders(version.getContent());
+        if (!remaining.isEmpty()) {
+            issues.add(new FieldIssue("content", "正文存在未替换的占位符：" + String.join("、", remaining)));
         }
         return issues;
     }
@@ -364,24 +396,26 @@ public class ContractService {
 
     @Transactional
     public ContractDetail reviewPass(Long id, String riskAcceptNote) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         if (!Consts.LEGAL_REVIEW.equals(contract.getStatus())) {
             throw BizException.conflict("当前不在法务复核阶段");
         }
         ReviewTask latest = reviewService.latestTask(id);
-        if (latest == null || !Consts.REVIEW_SUCCESS.equals(latest.getStatus())) {
+        if (latest == null || !List.of(Consts.REVIEW_SUCCESS, Consts.REVIEW_MANUAL).contains(latest.getStatus())
+                || !requireCurrentVersion(contract).getId().equals(latest.getVersionId())) {
             throw BizException.conflict("预审尚未完成，无法通过复核");
         }
         List<RiskItem> risks = reviewService.sortedRisks(latest.getId());
         if (risks.stream().anyMatch(r -> r.getReviewResult() == null)) {
             throw BizException.conflict("存在未复核的风险项，请先完成全部风险项复核");
         }
-        boolean highRiskRemains = risks.stream().anyMatch(r -> Consts.RISK_HIGH.equals(r.getRiskLevel())
-                && Consts.REVIEW_REJECTED.equals(r.getReviewResult()));
+        // 复核意见不会修改冻结正文。只有新版本重审才能确认原高风险已消除。
+        boolean highRiskRemains = Consts.REVIEW_MANUAL.equals(latest.getStatus())
+                || risks.stream().anyMatch(r -> Consts.RISK_HIGH.equals(r.getRiskLevel()));
         if (highRiskRemains) {
             if (!UserContextHolder.require().hasRole("LEGAL_DIRECTOR")) {
-                throw BizException.forbidden("存在未消除的高风险项，需法务主管确认带风险通过");
+                throw BizException.forbidden("高风险或转人工审查的合同需法务主管确认并填写说明");
             }
             if (riskAcceptNote == null || riskAcceptNote.isBlank()) {
                 throw BizException.badRequest("带风险通过必须填写风险接受说明");
@@ -404,8 +438,9 @@ public class ContractService {
 
     @Transactional
     public ContractDetail seal(Long id, SealRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
+        assertOwner(contract);
         if (!Consts.SIGNING.equals(contract.getStatus())) {
             throw BizException.conflict("当前状态不可用印登记：" + contract.getStatus());
         }
@@ -425,8 +460,9 @@ public class ContractService {
 
     @Transactional
     public ContractDetail sign(Long id, SignRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
+        assertOwner(contract);
         if (!Consts.SIGNING.equals(contract.getStatus())) {
             throw BizException.conflict("当前状态不可登记签署：" + contract.getStatus());
         }
@@ -449,21 +485,25 @@ public class ContractService {
     /** 第三方签署平台回写签署完成状态 */
     @Transactional
     public ContractDetail signCallback(Long id, SignCallbackRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
+        dataScopeService.assertContractAccess(contract);
+        if (!"FAILED".equalsIgnoreCase(request.status()) && (!"SUCCESS".equalsIgnoreCase(request.status())
+                || request.signDate() == null || request.signDate().isBlank())) {
+            throw BizException.badRequest("请提供有效的签署结果及日期");
+        }
+        assertOwner(contract);
         if (!Consts.SIGNING.equals(contract.getStatus())) {
             throw BizException.conflict("当前状态不可回写签署结果：" + contract.getStatus());
         }
         if ("FAILED".equalsIgnoreCase(request.status())) {
-            auditService.recordAs(null, Consts.AUDIT_EDIT, "contract", contract.getId(),
+            auditService.record(Consts.AUDIT_EDIT, "contract", contract.getId(),
                     "签署平台回写签署失败：" + request.fileUrl());
             return getDetail(id);
         }
-        contract.setSignDate(DateUtils.parseDate(request.signDate(), "signDate"));
-        contractMapper.updateById(contract);
-        auditService.recordAs(null, Consts.AUDIT_EDIT, "contract", contract.getId(),
-                "签署平台回写签署完成，签署日期：" + request.signDate());
-        tryActivate(contract);
-        return getDetail(id);
+        if (request.attachmentId() == null) {
+            throw BizException.badRequest("签署回写需先上传签署完成件并提供附件编号");
+        }
+        return sign(id, new SignRequest(request.signDate(), request.attachmentId()));
     }
 
     /** 用印登记与签署回写均完成后合同生效，自动生成履约节点计划 */
@@ -485,7 +525,7 @@ public class ContractService {
 
     @Transactional
     public ContractDetail archive(Long id) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         assertOwner(contract);
         if (!Consts.PERFORMING.equals(contract.getStatus())) {
@@ -507,7 +547,7 @@ public class ContractService {
 
     @Transactional
     public ContractDetail terminate(Long id, TerminateRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
         if (!Consts.PERFORMING.equals(contract.getStatus())) {
             throw BizException.conflict("仅履约中的合同可登记终止：" + contract.getStatus());
@@ -531,10 +571,24 @@ public class ContractService {
 
     @Transactional
     public ContractDetail createChange(Long id, ChangeRequest request) {
-        Contract contract = requireContract(id);
+        Contract contract = contractMapper.lock(id);
         dataScopeService.assertContractAccess(contract);
-        if (!Consts.PERFORMING.equals(contract.getStatus())) {
-            throw BizException.conflict("仅履约中的合同可登记变更：" + contract.getStatus());
+        boolean archived = Consts.ARCHIVED.equals(contract.getStatus());
+        if (!archived && !Consts.PERFORMING.equals(contract.getStatus())) {
+            throw BizException.conflict("当前合同状态不可登记变更");
+        }
+        boolean addsNodes = request.newNodes() != null && !request.newNodes().isEmpty();
+        if (archived && (request.amount() != null || request.expireDate() != null || addsNodes)) {
+            throw BizException.conflict("已归档合同仅可追加记录，不能修改原合同或履约计划");
+        }
+        if (!archived && ((Consts.CHANGE_AMOUNT.equals(request.changeType()) && request.amount() == null)
+                || (Consts.CHANGE_TERM.equals(request.changeType()) && request.expireDate() == null)
+                || (Consts.CHANGE_NODE.equals(request.changeType()) && !addsNodes))) {
+            throw BizException.badRequest("请填写对应的金额、期限或新增节点");
+        }
+        if ((archived || Consts.CHANGE_SUPPLEMENT.equals(request.changeType()))
+                && (request.content() == null || request.content().isBlank())) {
+            throw BizException.badRequest("请填写变更内容");
         }
         ContractChange change = new ContractChange();
         change.setContractId(contract.getId());
@@ -550,11 +604,17 @@ public class ContractService {
         }
         if (request.expireDate() != null) {
             contract.setExpireDate(DateUtils.parseDate(request.expireDate(), "expireDate"));
+            if (contract.getExpireDate() == null || (contract.getStartDate() != null
+                    && contract.getExpireDate().isBefore(contract.getStartDate()))) {
+                throw BizException.badRequest("变更后的履行终止日无效");
+            }
             change.setExpireAfter(contract.getExpireDate());
         }
         changeMapper.insert(change);
-        contractMapper.updateById(contract);
-        performanceService.applyChange(contract, request.newNodes());
+        if (!archived) {
+            contractMapper.updateById(contract);
+            performanceService.applyChange(contract, request.newNodes(), request.amount() != null);
+        }
         auditService.record(Consts.AUDIT_EDIT, "contract", contract.getId(),
                 "登记合同变更：" + request.changeType() + "，" + request.title());
         return getDetail(id);
@@ -589,6 +649,9 @@ public class ContractService {
                         orgService.userName(v.getCreatedBy()), DateUtils.format(v.getCreatedAt())))
                 .toList();
         ReviewTask latestTask = reviewService.latestTask(id);
+        if (latestTask != null && !version.getId().equals(latestTask.getVersionId())) {
+            latestTask = null;
+        }
         int pendingRisks = latestTask == null ? 0
                 : (int) reviewService.sortedRisks(latestTask.getId()).stream()
                 .filter(r -> r.getReviewResult() == null).count();
@@ -597,7 +660,7 @@ public class ContractService {
                 deptName(contract.getDeptId()), version.getContent(), parseElements(contract),
                 template == null ? List.of() : parsePlaceholders(template), versions,
                 latestTask == null ? null : latestTask.getStatus(), pendingRisks,
-                approvalService.currentStatus(id), allowedActions(contract));
+                approvalService.currentStatus(id), allowedActions(contract, version, latestTask == null ? null : latestTask.getStatus()));
     }
 
     public PageResult<ContractListItem> list(ContractQuery query) {
@@ -611,7 +674,7 @@ public class ContractService {
     /** 导出：二次校验操作密码、记录审计、单次上限 1000 条 */
     public byte[] exportCsv(ContractQuery query, String operationPassword) {
         verifyOperationPassword(operationPassword);
-        int maxRows = configService.getInt("export.max_rows", 1000);
+        int maxRows = Math.max(1, Math.min(configService.getInt("export.max_rows", 1000), 1000));
         QueryWrapper<Contract> wrapper = buildQuery(query);
         wrapper.last("limit " + (maxRows + 1));
         List<Contract> contracts = contractMapper.selectList(wrapper);
@@ -642,6 +705,15 @@ public class ContractService {
     }
 
     private QueryWrapper<Contract> buildQuery(ContractQuery query) {
+        if (query.amountMin() != null && query.amountMax() != null
+                && query.amountMin().compareTo(query.amountMax()) > 0) {
+            throw BizException.badRequest("金额下限不能大于上限");
+        }
+        LocalDate from = DateUtils.parseDate(query.signDateFrom(), "signDateFrom");
+        LocalDate to = DateUtils.parseDate(query.signDateTo(), "signDateTo");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw BizException.badRequest("签署起始日期不能晚于结束日期");
+        }
         QueryWrapper<Contract> wrapper = new QueryWrapper<>();
         dataScopeService.applyScope(wrapper);
         if (query.contractNo() != null && !query.contractNo().isBlank()) {
@@ -675,7 +747,11 @@ public class ContractService {
             wrapper.eq("status", query.status());
         }
         if (query.riskLevel() != null && !query.riskLevel().isBlank()) {
-            wrapper.eq("risk_level", query.riskLevel());
+            if (Consts.RISK_NONE.equals(query.riskLevel())) {
+                wrapper.and(w -> w.eq("risk_level", Consts.RISK_NONE).or().isNull("risk_level"));
+            } else {
+                wrapper.eq("risk_level", query.riskLevel());
+            }
         }
         wrapper.orderByDesc("id");
         return wrapper;
@@ -702,16 +778,17 @@ public class ContractService {
 
     // ---------- 内部工具 ----------
 
-    private List<String> allowedActions(Contract contract) {
+    private List<String> allowedActions(Contract contract, ContractVersion version, String latestStatus) {
         List<String> actions = new ArrayList<>();
         var user = UserContextHolder.require();
         boolean owner = contract.getOwnerId().equals(user.getUserId());
         String status = contract.getStatus();
         if (Consts.DRAFT.equals(status) && owner && user.hasPerm(Perms.CONTRACT_DRAFT_WRITE)) {
             actions.add("EDIT");
-            actions.add("SUBMIT");
+            if (!Integer.valueOf(1).equals(version.getFrozen())) actions.add("SUBMIT");
         }
-        if (Consts.AI_REVIEWING.equals(status) && user.hasPerm(Perms.REVIEW_TRIGGER)) {
+        if (Consts.AI_REVIEWING.equals(status) && user.hasPerm(Perms.REVIEW_TRIGGER)
+                && Consts.REVIEW_FAILED.equals(latestStatus)) {
             actions.add("RETRY_REVIEW");
         }
         if (Consts.LEGAL_REVIEW.equals(status)) {
@@ -724,14 +801,14 @@ public class ContractService {
             if (user.hasPerm(Perms.REVIEW_PASS_WRITE)) {
                 actions.add("REVIEW_PASS");
             }
-            if (user.hasPerm(Perms.REVIEW_TRIGGER)) {
+            if (user.hasPerm(Perms.REVIEW_TRIGGER) && !Consts.REVIEW_MANUAL.equals(latestStatus)) {
                 actions.add("RETRY_REVIEW");
             }
         }
         if (Consts.APPROVING.equals(status) && user.hasPerm(Perms.APPROVAL_WRITE)) {
             actions.add("APPROVE");
         }
-        if (Consts.SIGNING.equals(status) && user.hasPerm(Perms.SEAL_WRITE)) {
+        if (Consts.SIGNING.equals(status) && owner && user.hasPerm(Perms.SEAL_WRITE)) {
             actions.add("SEAL");
             actions.add("SIGN");
         }
@@ -747,6 +824,9 @@ public class ContractService {
                 actions.add("PERFORMANCE_EDIT");
             }
         }
+        if (Consts.ARCHIVED.equals(status) && user.hasPerm(Perms.CHANGE_WRITE)) {
+            actions.add("CHANGE");
+        }
         if (user.hasPerm(Perms.EXPORT_WRITE)) {
             actions.add("EXPORT");
         }
@@ -756,7 +836,7 @@ public class ContractService {
     private void assertOwner(Contract contract) {
         Long userId = UserContextHolder.require().getUserId();
         if (!userId.equals(contract.getOwnerId())) {
-            auditService.record(Consts.AUDIT_ACCESS_DENIED, "contract", contract.getId(),
+            auditService.denied("contract", contract.getId(),
                     "非经办人尝试修改或提交合同：" + contract.getContractNo());
             throw BizException.forbidden("仅合同经办人可执行该操作");
         }
@@ -781,7 +861,7 @@ public class ContractService {
         }
         SysUser user = orgService.requireUser(UserContextHolder.require().getUserId());
         if (!passwordEncoder.matches(operationPassword, user.getOperationPassword())) {
-            auditService.record(Consts.AUDIT_ACCESS_DENIED, "user", user.getId(), "敏感操作密码校验失败");
+            auditService.denied("user", user.getId(), "敏感操作密码校验失败");
             throw BizException.forbidden("操作密码不正确");
         }
     }
@@ -919,11 +999,9 @@ public class ContractService {
         return content;
     }
 
-    private String generateContractNo() {
-        String datePart = LocalDate.now().format(DateUtils.DATE).replace("-", "");
-        String prefix = "CLM" + datePart;
-        Long count = contractMapper.selectCount(new QueryWrapper<Contract>().likeRight("contract_no", prefix));
-        return prefix + String.format("%04d", (count == null ? 0 : count) + 1);
+    private String generateContractNo(Long id) {
+        return "CLM" + LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+                + String.format("%04d", id);
     }
 
     private String deptName(Long deptId) {
@@ -939,6 +1017,10 @@ public class ContractService {
             return "";
         }
         String text = value.replace("\"", "\"\"").replace("\n", " ");
+        text = text.replace("\r", " ");
+        if (!text.stripLeading().isEmpty() && "=+-@".indexOf(text.stripLeading().charAt(0)) >= 0) {
+            text = "'" + text;
+        }
         return text.contains(",") || text.contains("\"") ? "\"" + text + "\"" : text;
     }
 }

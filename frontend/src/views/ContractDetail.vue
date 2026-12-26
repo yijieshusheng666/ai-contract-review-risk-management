@@ -10,7 +10,7 @@
           <span class="panel-title">{{ contract.title }}</span>
           <div class="row">
             <span class="tag">{{ labelOf(CONTRACT_STATUS, contract.status) }}</span>
-            <span class="tag" :class="{ 'tag-strong': contract.riskLevel === 'HIGH' }">
+            <span class="tag" :class="{ 'tag-danger': contract.riskLevel === 'HIGH' }">
               {{ labelOf(RISK_LEVELS, contract.riskLevel) }}风险
             </span>
             <span v-if="contract.performanceAbnormal === 1" class="tag tag-strong">履约异常</span>
@@ -89,7 +89,7 @@
             带风险通过说明：{{ contract.riskAcceptNote }}
           </div>
           <div v-if="contract.status === 'AI_REVIEWING'" class="notice-box" style="margin-top: 10px">
-            机器预审为异步过程，可点击右上角「刷新」查看最新进度。
+            {{ detail.latestReviewStatus === 'FAILED' ? '预审未完成，请重新触发预审。' : '正在预审，完成后自动更新结果。' }}
           </div>
         </div>
       </div>
@@ -293,7 +293,7 @@
                 <button v-if="can('RETRY_REVIEW')" class="btn btn-sm" :disabled="busy" @click="startReview">
                   触发预审
                 </button>
-                <button class="btn btn-sm" @click="downloadReport">下载审查报告</button>
+                <button v-if="review.status === 'SUCCESS'" class="btn btn-sm" @click="downloadReport">下载审查报告</button>
               </div>
             </div>
             <div class="panel-body">
@@ -367,7 +367,7 @@
                 <div class="panel-head">
                   <span class="panel-title">{{ item.clauseNo }} · 规则：{{ item.ruleName || '-' }}</span>
                   <div class="row">
-                    <span class="tag" :class="{ 'tag-strong': item.riskLevel === 'HIGH' }">
+                    <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
                       {{ labelOf(RISK_LEVELS, item.riskLevel) }}风险
                     </span>
                     <span class="tag" :class="{ 'tag-strong': !!item.reviewResult }">
@@ -418,15 +418,18 @@
                 </div>
               </div>
 
-              <div v-if="can('REVIEW_PASS')" class="row-end" style="margin-top: 12px">
+              <div v-if="can('REVIEW_PASS') && needsDirector" class="notice-box">
+                该版本存在高风险或已转人工审查。复核意见不会修改正文，请编辑正文重新预审，或由法务主管填写风险接受说明后通过。
+              </div>
+              <div v-if="can('REVIEW_PASS') && (!needsDirector || session.user.roles.includes('LEGAL_DIRECTOR'))" class="row-end" style="margin-top: 12px">
                 <input
-                  v-if="highRiskRejected"
+                  v-if="needsDirector"
                   v-model="riskAcceptNote"
                   class="input"
                   style="max-width: 360px"
                   placeholder="存在未消除的高风险项，请填写风险接受说明"
                 />
-                <button class="btn btn-primary" :disabled="busy" @click="reviewPass">复核通过</button>
+                <button class="btn btn-primary" :disabled="busy || detail.pendingRiskCount > 0 || (needsDirector && !riskAcceptNote.trim())" @click="reviewPass">复核通过</button>
               </div>
             </div>
           </div>
@@ -500,7 +503,7 @@
           <div class="panel-head">
             <span class="panel-title">示范文本比对</span>
             <div class="row">
-              <button class="btn btn-primary" :disabled="baselineBusy" @click="runBaseline">
+              <button v-if="hasPerm('review:trigger')" class="btn btn-primary" :disabled="baselineBusy" @click="runBaseline">
                 重新比对
               </button>
             </div>
@@ -614,8 +617,13 @@
         <template v-else>
           <div class="panel">
             <div class="panel-head">
-              <span class="panel-title">审批实例</span>
-              <div v-if="can('APPROVE')" class="row">
+              <span class="panel-title">审批记录</span>
+              <select v-if="approvalHistory.length > 1" v-model.number="round" class="select select-sm" aria-label="审批轮次">
+                <option v-for="(item, i) in approvalHistory" :key="item.instanceId" :value="i">
+                  第 {{ approvalHistory.length - i }} 轮 · {{ labelOf(APPROVAL_STATUS, item.status) }}{{ i === 0 ? '（最新）' : '' }}
+                </option>
+              </select>
+              <div v-if="round === 0 && can('APPROVE') && myNodeId" class="row">
                 <button class="btn btn-sm" :disabled="busy" @click="openDecision('APPROVE')">审批通过</button>
                 <button class="btn btn-sm" :disabled="busy" @click="openDecision('REJECT')">审批驳回</button>
                 <button class="btn btn-sm" :disabled="busy || !myNodeId" @click="openFlow('TRANSFER')">转办</button>
@@ -642,7 +650,7 @@
                   <span class="desc-value">{{ approval.finishedAt || '-' }}</span>
                 </div>
               </div>
-              <div v-if="can('APPROVE') && !myNodeId" class="notice-box" style="margin-top: 10px">
+              <div v-if="round === 0 && can('APPROVE') && !myNodeId" class="notice-box" style="margin-top: 10px">
                 当前没有流转到您的审批节点。
               </div>
             </div>
@@ -798,7 +806,7 @@
                     <td class="nowrap">{{ node.finishedAt || '-' }}</td>
                     <td class="nowrap">
                       <button
-                        v-if="node.status === 'PENDING'"
+                        v-if="node.status === 'PENDING' && (hasPerm('performance:write') || node.ownerId === session.user.id)"
                         class="btn btn-sm"
                         @click="openNodeFinish(node)"
                       >
@@ -880,7 +888,7 @@
               </div>
             </div>
             <div class="notice-box" style="margin-top: 10px">
-              全部履约节点完成后可确认归档；归档后正文与附件锁定为只读，仅允许追加补充协议与变更记录。
+              全部履约节点完成后可确认归档；归档后正文、附件和履约节点锁定为只读。
             </div>
           </div>
         </div>
@@ -902,7 +910,7 @@
         <textarea v-model="riskModal.rejectReason" class="textarea" style="min-height: 120px"></textarea>
       </div>
       <div v-if="riskModal.result === 'ACCEPTED'" class="notice-box">
-        采纳表示接受修改建议并按建议改写条款。
+        采纳会记录复核意见。需要修改正文时，请在基本信息页编辑条款并重新预审。
       </div>
       <template #footer>
         <button class="btn" @click="riskModal.visible = false">取消</button>
@@ -1000,15 +1008,15 @@
         <input v-model="sign.signDate" class="input" type="date" />
       </div>
       <div class="form-item">
-        <label class="form-label">签署完成件（可选，需先在附件中上传）</label>
+        <label class="form-label">签署完成件（必选，请先在附件中上传）</label>
         <select v-model="sign.attachmentId" class="select">
-          <option value="">不关联附件</option>
+          <option value="">请选择签署完成件</option>
           <option v-for="item in attachments" :key="item.id" :value="item.id">{{ item.fileName }}</option>
         </select>
       </div>
       <template #footer>
         <button class="btn" @click="sign.visible = false">取消</button>
-        <button class="btn btn-primary" :disabled="busy" @click="submitSign">确认登记</button>
+        <button class="btn btn-primary" :disabled="busy || !sign.signDate || !sign.attachmentId" @click="submitSign">确认登记</button>
       </template>
     </Modal>
 
@@ -1084,7 +1092,8 @@
         <label class="form-label">变更内容</label>
         <textarea v-model="change.content" class="textarea"></textarea>
       </div>
-      <div class="grid-2">
+      <p v-if="contract.status === 'ARCHIVED'" class="notice-box">归档后仅可追加变更说明或补充协议。原合同及履约计划保持只读。</p>
+      <div v-else class="grid-2">
         <div class="form-item">
           <label class="form-label">变更后金额（元，可选）</label>
           <input v-model="change.amount" class="input" type="number" min="0" step="0.01" />
@@ -1094,7 +1103,7 @@
           <input v-model="change.expireDate" class="input" type="date" />
         </div>
       </div>
-      <div class="form-item">
+      <div v-if="contract.status !== 'ARCHIVED'" class="form-item">
         <label class="form-label">追加履约节点（可选）</label>
         <div v-for="(row, index) in change.newNodes" :key="index" class="plan-row delivery">
           <select v-model="row.nodeType" class="select">
@@ -1133,7 +1142,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import Modal from '../components/Modal.vue'
 import ContractForm from '../components/ContractForm.vue'
@@ -1173,14 +1182,16 @@ const contractId = computed(() => Number(route.params.id))
 
 const detail = ref(null)
 const review = ref(null)
-const approval = ref(null)
+const approvalHistory = ref([])
+const round = ref(0)
+const approval = computed(() => approvalHistory.value[round.value] || null)
 const nodes = ref([])
 const changes = ref([])
 const attachments = ref([])
 const loading = ref(true)
 const loadError = ref('')
 const busy = ref(false)
-const tab = ref('basic')
+const tab = ref(['approval', 'review'].includes(route.query.tab) ? route.query.tab : 'basic')
 
 /** 示范文本比对状态：首次打开页签读取已保存结果，不自动重算 */
 const baseline = ref(null)
@@ -1211,7 +1222,7 @@ const contract = computed(() => (detail.value ? detail.value.contract : {}))
 const allowed = computed(() => (detail.value && detail.value.allowedActions) || [])
 const canReadReview = computed(() => hasPerm('review:read'))
 const canUploadAttachment = computed(() =>
-  hasAnyPerm(['contract:draft:write', 'seal:write', 'performance:write', 'risk:review:write'])
+  !['TERMINATED', 'ARCHIVED'].includes(contract.value.status) && hasAnyPerm(['contract:draft:write', 'seal:write', 'performance:write', 'risk:review:write'])
 )
 
 const extraKeys = computed(() => Object.keys((detail.value && detail.value.elements && detail.value.elements.extra) || {}))
@@ -1226,9 +1237,9 @@ const adoptionRate = computed(() => {
   const rate = review.value && review.value.stats ? review.value.stats.adoptionRate : 0
   return Math.round(Number(rate) * 1000) / 10
 })
-const highRiskRejected = computed(() => {
+const needsDirector = computed(() => {
   const items = (review.value && review.value.riskItems) || []
-  return items.some((item) => item.riskLevel === 'HIGH' && item.reviewResult === 'REJECTED')
+  return review.value?.status === 'MANUAL' || items.some((item) => item.riskLevel === 'HIGH')
 })
 const roleOptions = computed(() => {
   const codes = new Set()
@@ -1264,6 +1275,7 @@ const flowTitle = computed(() => {
 })
 
 function can(action) {
+  if (action === 'RETRY_REVIEW' && review.value?.stats?.reviewed) return false
   return allowed.value.includes(action)
 }
 
@@ -1271,8 +1283,17 @@ function isOverdue(node) {
   return node.status === 'PENDING' && node.daysUntilDue !== null && node.daysUntilDue < 0
 }
 
-async function load() {
-  loading.value = true
+let timer
+let disposed = false
+onUnmounted(() => {
+  disposed = true
+  clearTimeout(timer)
+})
+
+async function load(background = false) {
+  clearTimeout(timer)
+  loading.value = background !== true
+  baseline.value = null
   loadError.value = ''
   try {
     detail.value = await api.contracts.detail(contractId.value)
@@ -1283,17 +1304,21 @@ async function load() {
   }
   await Promise.all([loadReview(), loadApproval(), loadNodes(), loadChanges(), loadAttachments()])
   loading.value = false
+  if (!disposed && ['PENDING', 'RUNNING'].includes(detail.value.latestReviewStatus)) {
+    timer = setTimeout(() => load(true), 2500)
+  }
 }
 
 async function loadReview() {
-  review.value = null
-  if (!hasPerm('review:read')) {
+  if (!hasPerm('review:read') || !detail.value.latestReviewStatus) {
+    review.value = null
     return
   }
   try {
     review.value = await api.reviews.detail(contractId.value)
   } catch (e) {
     review.value = null
+    toast('审查结果加载失败，请刷新重试', 'error')
   }
 }
 
@@ -1333,24 +1358,21 @@ async function runBaseline() {
 }
 
 async function loadApproval() {
-  approval.value = null
+  approvalHistory.value = []
+  round.value = 0
   myNodeId.value = null
-  if (!hasPerm('approval:read')) {
+  if (!hasPerm('approval:read') || !detail.value.approvalStatus) {
     return
   }
   try {
-    approval.value = await api.contracts.approval(contractId.value)
+    approvalHistory.value = await api.contracts.approvalHistory(contractId.value)
   } catch (e) {
-    approval.value = null
+    toast('审批记录加载失败，请刷新重试', 'error')
   }
-  if (can('APPROVE')) {
-    try {
-      const pending = await api.approvals.pending(1, 100)
-      const mine = (pending.list || []).find((item) => item.contractId === contractId.value)
-      myNodeId.value = mine ? mine.nodeId : null
-    } catch (e) {
-      myNodeId.value = null
-    }
+  if (can('APPROVE') && approval.value) {
+    const pending = approval.value.nodes.filter(node => node.status === 'PENDING')
+    const seq = Math.min(...pending.map(node => node.seq))
+    myNodeId.value = pending.find(node => node.seq === seq && node.approverId === session.user.id)?.id ?? null
   }
 }
 
@@ -1410,6 +1432,7 @@ async function submitForReview() {
   try {
     await api.contracts.submit(contractId.value)
     submitIssues.value = []
+    tab.value = 'review'
     toast('已提交预审', 'success')
     await load()
   } catch (e) {
@@ -1473,7 +1496,8 @@ async function submitRiskReview() {
     await api.riskItems.review(riskModal.item.id, body)
     toast('复核结论已保存', 'success')
     riskModal.visible = false
-    await load()
+    await loadReview()
+    if (review.value) detail.value.pendingRiskCount = review.value.stats.total - review.value.stats.reviewed
   } catch (e) {
     riskModal.error = e.message
   } finally {
@@ -1715,7 +1739,7 @@ async function submitNodeFinish() {
 }
 
 function openChange() {
-  change.changeType = 'AMOUNT'
+  change.changeType = contract.value.status === 'ARCHIVED' ? 'SUPPLEMENT' : 'AMOUNT'
   change.title = ''
   change.content = ''
   change.amount = ''

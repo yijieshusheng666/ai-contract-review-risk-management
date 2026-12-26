@@ -17,6 +17,12 @@ Thumbs.db
 
 # ---- 运行环境与日志 ----
 *.log
+__pycache__/
+*.pyc
+*.p12
+*.jks
+*.pem
+*.key
 .env
 .env.*
 !.env.example
@@ -25,6 +31,7 @@ keys/
 *.mv.db
 *.trace.db
 backend/storage/
+/storage/
 
 # ---- 临时文件与工作区数据 ----
 .workbuddy/

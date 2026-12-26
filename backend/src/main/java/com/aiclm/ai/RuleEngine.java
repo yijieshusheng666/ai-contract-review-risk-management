@@ -31,7 +31,7 @@ public class RuleEngine {
 
     private static final String NUM_TOKEN = "{{NUM}}";
     private static final String PERCENT_PATTERN =
-            "(?:\\d+(?:\\.\\d+)?\\s*%|百分之[零一二三四五六七八九十百千万点两\\d]+)";
+            "(?:\\d+(?:\\.\\d+)?\\s*[%％]|百分之[零一二三四五六七八九十百千万点两\\d]+)";
     private static final String NUMBER_PATTERN = "\\d[\\d,]*(?:\\.\\d+)?";
     private static final String SEPARATOR = " && ";
 
@@ -128,7 +128,10 @@ public class RuleEngine {
                     if (parts.length < 2) {
                         throw new IllegalArgumentException("数值条件缺少阈值：" + trimmed);
                     }
-                    Double.parseDouble(parts[1]);
+                    if (!Set.of("gt", "gte", "lt", "lte").contains(parts[0])
+                            || !Double.isFinite(Double.parseDouble(parts[1]))) {
+                        throw new IllegalArgumentException("无效的比较运算符或阈值");
+                    }
                     if (parts.length > 2 && !parts[2].isBlank()) {
                         compile(parts[2].replace(NUM_TOKEN, PERCENT_PATTERN));
                     }
@@ -183,21 +186,23 @@ public class RuleEngine {
         String anchor = parts.length > 2 && !parts[2].isBlank() ? parts[2] : defaultPattern;
         String regex = anchor.replace(NUM_TOKEN, defaultPattern);
         Matcher matcher = compile(regex).matcher(text);
-        if (!matcher.find()) {
-            return false;
+        Pattern numeric = compile(defaultPattern);
+        while (matcher.find()) {
+            Matcher numbers = numeric.matcher(matcher.group());
+            while (numbers.find()) {
+                Double value = parseNumber(numbers.group());
+                if (value != null && switch (op) {
+                    case "gt" -> value > threshold;
+                    case "gte" -> value >= threshold;
+                    case "lt" -> value < threshold;
+                    case "lte" -> value <= threshold;
+                    default -> false;
+                }) {
+                    return true;
+                }
+            }
         }
-        String captured = matcher.groupCount() >= 1 && matcher.group(1) != null ? matcher.group(1) : matcher.group();
-        Double value = parseNumber(captured);
-        if (value == null) {
-            return false;
-        }
-        return switch (op) {
-            case "gt" -> value > threshold;
-            case "gte" -> value >= threshold;
-            case "lt" -> value < threshold;
-            case "lte" -> value <= threshold;
-            default -> false;
-        };
+        return false;
     }
 
     /**
@@ -297,14 +302,21 @@ public class RuleEngine {
     }
 
     private static long chineseToLong(String value) {
+        if (value.matches("[零一二两三四五六七八九0-9]+")) {
+            long digits = 0;
+            for (char c : value.replace('两', '二').toCharArray()) {
+                digits = digits * 10 + (Character.isDigit(c) ? c - '0' : "零一二三四五六七八九".indexOf(c));
+            }
+            return digits;
+        }
         long result = 0;
         long section = 0;
         long number = 0;
-        for (char c : value.toCharArray()) {
+        for (char c : value.replace('两', '二').toCharArray()) {
             if (Character.isDigit(c)) {
                 number = c - '0';
             } else if ("零一二两三四五六七八九".indexOf(c) >= 0) {
-                number = "零一二两三四五六七八九".indexOf(c);
+                number = "零一二三四五六七八九".indexOf(c);
             } else {
                 long unit = switch (c) {
                     case '十' -> 10;

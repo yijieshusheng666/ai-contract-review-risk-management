@@ -61,10 +61,7 @@ public class BaselineCompareService {
      */
     @Transactional
     public BaselineCompareVO compare(Long contractId, Integer versionNo) {
-        Contract contract = contractMapper.selectById(contractId);
-        if (contract == null) {
-            throw BizException.notFound("合同不存在：" + contractId);
-        }
+        Contract contract = contractMapper.lock(contractId);
         dataScopeService.assertContractAccess(contract);
         int targetVersion = versionNo == null ? contract.getCurrentVersion() : versionNo;
         ContractVersion version = versionMapper.selectOne(new QueryWrapper<ContractVersion>()
@@ -137,7 +134,7 @@ public class BaselineCompareService {
     private OfficialTemplate resolveBaseline(Contract contract, ContractVersion version) {
         if (version.getTemplateId() != null) {
             Template template = templateMapper.selectById(version.getTemplateId());
-            if (template != null && template.getOfficialTemplateId() != null) {
+            if (template != null && Integer.valueOf(1).equals(template.getBaselineFlag()) && template.getOfficialTemplateId() != null) {
                 OfficialTemplate matched = officialTemplateMapper.selectById(template.getOfficialTemplateId());
                 if (matched != null) {
                     return matched;

@@ -20,8 +20,8 @@ public final class PerformanceDtos {
                          String finishedAt, Integer abnormal, Long daysUntilDue) {
     }
 
-    public record NodeCreateRequest(@NotBlank String nodeType, @NotBlank String nodeName, @NotBlank String dueDate,
-                                    BigDecimal amount, Long ownerId, String remindPolicy) {
+    public record NodeCreateRequest(@NotBlank @jakarta.validation.constraints.Pattern(regexp = "PAYMENT|DELIVERY|ACCEPTANCE|EXPIRY") String nodeType, @NotBlank String nodeName, @NotBlank String dueDate,
+                                    @jakarta.validation.constraints.PositiveOrZero @jakarta.validation.constraints.Digits(integer = 16, fraction = 2) BigDecimal amount, Long ownerId, String remindPolicy) {
     }
 
     public record NodeUpdateRequest(String dueDate, Long ownerId, String remindPolicy, String status,
@@ -45,18 +45,19 @@ public final class PerformanceDtos {
                                  String readAt, String createdAt) {
     }
 
-    public record SealRequest(@NotBlank String sealType, @NotNull Integer sealCount, String sealTime,
+    public record SealRequest(@NotBlank String sealType, @NotNull @jakarta.validation.constraints.Positive Integer sealCount, String sealTime,
                               String paperLocation, @NotBlank String operationPassword) {
     }
 
-    public record SignRequest(@NotBlank String signDate, Long attachmentId) {
+    public record SignRequest(@NotBlank String signDate, @NotNull(message = "请上传并选择签署完成件") Long attachmentId) {
     }
 
-    public record SignCallbackRequest(@NotBlank String signDate, String fileUrl, String status) {
+    public record SignCallbackRequest(String signDate, String fileUrl, @NotBlank String status, Long attachmentId) {
     }
 
-    public record ChangeRequest(@NotBlank String changeType, @NotBlank String title, String content,
-                                BigDecimal amount, String expireDate, List<NodeCreateRequest> newNodes) {
+    public record ChangeRequest(@NotBlank @jakarta.validation.constraints.Pattern(regexp = "AMOUNT|TERM|NODE|SUPPLEMENT") String changeType, @NotBlank String title, String content,
+                                @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Digits(integer = 16, fraction = 2) BigDecimal amount, String expireDate,
+                                List<@NotNull @jakarta.validation.Valid NodeCreateRequest> newNodes) {
     }
 
     public record ChangeVO(Long id, String changeType, String title, String content, BigDecimal amountBefore,

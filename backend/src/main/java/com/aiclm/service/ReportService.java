@@ -38,6 +38,10 @@ public class ReportService {
         int targetYear = year == null ? LocalDate.now().getYear() : year;
         QueryWrapper<Contract> wrapper = new QueryWrapper<>();
         dataScopeService.applyScope(wrapper);
+        if (year != null) {
+            if (year < 1000 || year > 9999) throw com.aiclm.common.BizException.badRequest("年份无效");
+            wrapper.between("sign_date", LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31));
+        }
         List<Contract> contracts = contractMapper.selectList(wrapper);
 
         Map<String, List<Contract>> byMonth = contracts.stream()

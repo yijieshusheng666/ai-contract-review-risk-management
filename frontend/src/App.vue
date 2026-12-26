@@ -61,11 +61,11 @@
         </div>
       </header>
       <main class="content">
-        <router-view />
+        <router-view :key="route.path" />
       </main>
     </div>
   </div>
-  <div class="toast-stack">
+  <div class="toast-stack" aria-live="polite">
     <div v-for="item in toasts" :key="item.id" class="toast" :class="'toast-' + item.type">
       {{ item.message }}
     </div>

@@ -36,15 +36,18 @@ public class ReviewTask {
     private Integer semanticAvailable;
 
     /** 模型名称 */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String modelName;
 
     /** 失败原因 */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String errorMsg;
 
     /** 开始时间 */
     private LocalDateTime startedAt;
 
     /** 结束时间 */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private LocalDateTime finishedAt;
 
     /** 创建时间 */
