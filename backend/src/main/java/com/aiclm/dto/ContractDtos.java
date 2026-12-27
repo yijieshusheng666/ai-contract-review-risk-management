@@ -49,13 +49,13 @@ public final class ContractDtos {
     /** 归档检索的七个组合条件 */
     public record ContractQuery(Integer page, Integer size, String contractNo, String partyName,
                                 BigDecimal amountMin, BigDecimal amountMax, String signDateFrom, String signDateTo,
-                                String type, String status, String riskLevel) {
+                                String type, String status, String riskLevel, String keyword) {
     }
 
     public record ContractListItem(Long id, String contractNo, String title, String type, BigDecimal amount,
                                    String partyName, String status, String riskLevel, String ownerName,
                                    String deptName, String signDate, String expireDate, Integer performanceAbnormal,
-                                   String createdAt) {
+                                   String createdAt, String updatedAt) {
     }
 
     public record VersionVO(Long id, Integer versionNo, Long templateId, Integer frozen, String createdByName,

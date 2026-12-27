@@ -1,505 +1,460 @@
 <template>
-  <div>
-    <div class="panel">
-      <div class="panel-head">
-        <span class="panel-title">法律依据知识库</span>
-        <span class="muted">
-          资料来源均为官方免费站点，正式引用前请以标准文本为准
-        </span>
+  <div class="stack">
+    <Teleport to="#page-actions">
+      <button
+        v-if="hasPerm('rule:write')"
+        class="btn btn-primary"
+        @click="() => { importing = true; pending = null }"
+      >
+        <span class="icon" v-html="ICONS.plus"></span>导入依据
+      </button>
+    </Teleport>
+    <div class="sheet toolbar">
+      <div class="switcher segment">
+        <button
+          v-for="[key, label] in tabs"
+          :key="key"
+          :class="{ on: tab === key }"
+          :aria-pressed="tab === key"
+          @click="switchTo(key)"
+        >
+          {{ label }}
+        </button>
       </div>
-      <div class="panel-body">
-        <div class="notice-box">
-          <div v-for="(text, key) in noticeList" :key="key">{{ text }}</div>
-        </div>
-        <div class="tabs" style="margin-top: 12px">
-          <div
-            v-for="tab in TABS"
-            :key="tab.value"
-            class="tab"
-            :class="{ active: activeTab === tab.value }"
-            @click="switchTab(tab.value)"
+      <label class="search-field"
+        ><span class="icon" v-html="ICONS.search"></span>
+        <input
+          v-model.trim="keyword"
+          aria-label="检索依据"
+          type="search"
+          placeholder="搜索法规名称、条款号或关键词（例如：民法典 584）"
+        />
+      </label>
+      <button
+        class="btn icon-btn"
+        title="筛选"
+        aria-label="筛选"
+        @click="more = !more"
+        v-html="ICONS.filters"
+      ></button>
+      <div v-if="more || topic || type || valid" class="toolset">
+        <select v-if="!isRules" class="select" aria-label="来源分类" v-model="type">
+          <option value="">全部分类</option>
+          <option v-for="label in types" :key="label">{{ label }}</option>
+        </select>
+        <select v-if="showArticles" class="select" aria-label="条款主题" v-model="topic">
+          <option value="">全部主题</option>
+          <option v-for="label in topics" :key="label">{{ label }}</option>
+        </select>
+        <label v-if="!isRules"><input v-model="valid" type="checkbox" /> 仅现行有效</label>
+        <button class="text-btn" @click="switchTo(tab)">重置</button>
+      </div>
+    </div>
+    <div class="error-box" v-if="error">{{ error }} <button class="text-btn" @click="load">重试</button></div>
+    <div v-else-if="loading" class="empty">加载依据库…</div>
+    <div v-else-if="!active" class="sheet empty">未找到匹配的依据</div>
+    <div v-else class="reader">
+      <nav class="sheet directory" aria-label="依据目录">
+        <button
+          v-for="item in filtered"
+          :key="item.id"
+          :class="{ current: item.id === active.id }"
+          :aria-current="item.id === active.id"
+          @click="selected = item.id"
+        >
+          <b>{{ item.name || item.ruleName }}</b>
+          <span v-if="showArticles"
+            >{{ item.effectiveDate ? item.effectiveDate + ' 施行' : item.typeLabel }} · 收录
+            {{ item.provisionCount }} 条</span
           >
-            {{ tab.label }}
+          <span v-else-if="isRules"
+            >{{ riskText(item.riskLevel) }} · {{ item.enabled ? '已启用' : '已停用' }}</span
+          >
+          <span v-else>{{ item.categoryLabel }} · {{ item.gfNo || item.versionNo }}</span>
+        </button>
+      </nav>
+      <article class="sheet document" :key="tab + active.id">
+        <header>
+          <h2>{{ active.name || active.ruleName }}</h2>
+          <div class="inline muted">
+            <a v-if="official" :href="official" target="_blank" rel="noopener noreferrer"
+              >{{ active.authority || '查看来源' }} ↗</a
+            >
+            <span v-else>{{ active.authority || '内部审查规范' }}</span>
+            <span v-if="active.docNo">{{ active.docNo }}</span>
+            <span class="pill" :class="{ valid: active.validity === 'VALID' || active.enabled }">{{
+              isRules ? (active.enabled ? '已启用' : '已停用') : active.validityLabel
+            }}</span>
           </div>
-        </div>
-      </div>
+        </header>
+        <template v-if="showArticles">
+          <section v-for="p in active.articles" :key="p.id">
+            <div class="inline">
+              <h3>{{ p.articleNo }}　【{{ p.title }}】</h3>
+              <button class="text-btn inline muted" @click="cite(p)">
+                <span class="icon" v-html="ICONS.copy"></span>复制引用
+              </button>
+            </div>
+            <p>{{ p.content }}</p>
+            <div class="inline muted">
+              <span>{{ p.topicLabel }}</span>
+              <span class="count" v-for="r in linked(p)" :key="r.id">{{ r.ruleName }}</span>
+            </div>
+            <details v-if="p.businessNote || p.citationNotice">
+              <summary>适用提示</summary>
+              {{ p.businessNote }} {{ p.citationNotice }}
+            </details>
+          </section>
+          <p v-if="!active.articles.length" class="muted">
+            此来源仅收录目录信息，可通过发布机构链接核对原文。
+          </p>
+        </template>
+        <section v-else-if="isRules">
+          <h3>风险说明 · {{ riskText(active.riskLevel) }}</h3>
+          <p>{{ active.riskDesc }}</p>
+          <h3>修订建议</h3>
+          <p>{{ active.suggestion }}</p>
+          <h3>依据</h3>
+          <p>{{ active.legalBasis || '未关联条文' }}</p>
+        </section>
+        <section v-else>
+          <h3>{{ active.gfNo }}　{{ active.versionNo }}</h3>
+          <p>{{ active.riskNotice }}</p>
+          <p>{{ active.keyClauses?.join(' · ') }}</p>
+          <p>{{ active.equalityNote }}</p>
+          <p>{{ active.sealNote }}</p>
+        </section>
+        <p v-if="active.obtainDept">获取部门　{{ active.obtainDept }}</p>
+        <p class="muted">{{ active.caveat }} {{ active.remark }}</p>
+        <p class="muted" v-for="note in notes" :key="note">{{ note }}</p>
+      </article>
     </div>
-
-    <!-- 来源目录 -->
-    <div v-if="activeTab === 'sources'" class="panel">
-      <div class="panel-head">
-        <span class="panel-title">来源目录（{{ sources.length }}）</span>
-        <div class="row">
-          <button class="btn" @click="loadSources">刷新</button>
-        </div>
+    <Modal :visible="!!citation" title="正式引用" @close="citation = null">
+      <div v-if="citation">
+        <p>{{ citation.citation }}</p>
+        <p v-for="note in citation.notices" :key="note">{{ note }}</p>
       </div>
-      <div class="panel-body">
-        <div class="grid-4">
-          <div class="form-item">
-            <label class="form-label">来源类型</label>
-            <select v-model="sourceFilter.sourceType" class="select" @change="loadSources">
-              <option value="">全部类型</option>
-              <option v-for="item in sourceTypes" :key="item.code" :value="item.code">
-                {{ item.label }}
-              </option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">名称 / 文号 / 版本</label>
-            <input
-              v-model.trim="sourceFilter.keyword"
-              class="input"
-              placeholder="如 民法典、法释〔2023〕13号"
-              @keyup.enter="loadSources"
-            />
-          </div>
-          <div class="form-item">
-            <label class="form-label">效力范围</label>
-            <select v-model="sourceFilter.onlyValid" class="select" @change="loadSources">
-              <option :value="false">含已废止（用于核对）</option>
-              <option :value="true">仅现行有效与已修正</option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">&nbsp;</label>
-            <button class="btn btn-primary" @click="loadSources">查询</button>
-          </div>
-        </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="loading" class="empty">加载中…</div>
-        <div v-else-if="!sources.length" class="empty">暂无来源记录</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>来源名称</th>
-                <th>类型</th>
-                <th>发布机关</th>
-                <th>文号 / 版本</th>
-                <th>发布 / 施行</th>
-                <th>效力状态</th>
-                <th class="num">条文</th>
-                <th>链接</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in sources" :key="item.id">
-                <td>
-                  <div>{{ item.name }}</div>
-                  <div v-if="item.obtainDept" class="muted">行业文本获取：{{ item.obtainDept }}</div>
-                </td>
-                <td class="nowrap">{{ item.typeLabel }}</td>
-                <td>{{ item.authority || '-' }}</td>
-                <td>{{ item.docNo || '-' }}<span v-if="item.versionNo" class="muted">（{{ item.versionNo }}）</span></td>
-                <td class="nowrap">
-                  {{ item.publishDate || '-' }}<br />
-                  <span class="muted">{{ item.effectiveDate || '未标注施行日期' }}</span>
-                </td>
-                <td class="nowrap">
-                  <span class="tag" :class="validityClass(item.validity)">{{ item.validityLabel }}</span>
-                  <div v-if="item.abolishDate" class="muted">废止 {{ item.abolishDate }}</div>
-                </td>
-                <td class="num">{{ item.provisionCount }}</td>
-                <td class="nowrap">
-                  <a v-if="item.officialUrl" :href="item.officialUrl" target="_blank" rel="noopener">官方原文</a>
-                  <span v-else class="muted">-</span>
-                  <div v-if="item.mirrorUrl">
-                    <a :href="item.mirrorUrl" target="_blank" rel="noopener">镜像</a>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="muted">
-          说明：效力状态按库内元数据标注，已废止的来源保留在库中仅用于核对历史合同引用的有效性。
-          <span v-if="industrySources.length">
-            行业专用文本需到对应主管部门获取：
-            <span v-for="(s, i) in industrySources" :key="s.id">
-              {{ s.name }}（{{ s.obtainDept }}）<span v-if="i < industrySources.length - 1">；</span>
-            </span>
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 条文检索 -->
-    <div v-if="activeTab === 'provisions'" class="panel">
-      <div class="panel-head">
-        <span class="panel-title">条文检索（{{ provisions.length }}）</span>
-        <span class="muted">引用时系统同时返回核对提示，不可省略</span>
-      </div>
-      <div class="panel-body">
-        <div class="grid-4">
-          <div class="form-item">
-            <label class="form-label">依据主题</label>
-            <select v-model="provisionFilter.topic" class="select" @change="loadProvisions">
-              <option value="">全部主题</option>
-              <option v-for="item in topics" :key="item.code" :value="item.code">{{ item.label }}</option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">所属来源</label>
-            <select v-model="provisionFilter.sourceId" class="select" @change="loadProvisions">
-              <option value="">全部来源</option>
-              <option v-for="item in sources" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">关键词</label>
-            <input
-              v-model.trim="provisionFilter.keyword"
-              class="input"
-              placeholder="如 违约金、格式条款、提示说明"
-              @keyup.enter="loadProvisions"
-            />
-          </div>
-          <div class="form-item">
-            <label class="form-label">&nbsp;</label>
-            <button class="btn btn-primary" @click="loadProvisions">检索</button>
-          </div>
-        </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="loading" class="empty">加载中…</div>
-        <div v-else-if="!provisions.length" class="empty">未检索到条文</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th style="width: 190px">出处</th>
-                <th>条文内容</th>
-                <th style="width: 180px">审查要点</th>
-                <th style="width: 90px">效力</th>
-                <th style="width: 120px">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in provisions" :key="item.id">
-                <td>
-                  <div>{{ item.citation }}</div>
-                  <div class="muted">{{ item.topicLabel }}</div>
-                </td>
-                <td>
-                  <div>{{ item.content }}</div>
-                  <div v-if="item.citationNotice" class="muted">{{ item.citationNotice }}</div>
-                </td>
-                <td>{{ item.businessNote || '-' }}</td>
-                <td class="nowrap">
-                  <span class="tag" :class="validityClass(item.validity)">{{ item.validityLabel }}</span>
-                </td>
-                <td class="nowrap">
-                  <button class="btn btn-sm" @click="openCitation(item.id)">正式引用</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- 示范文本库 -->
-    <div v-if="activeTab === 'templates'" class="panel">
-      <div class="panel-head">
-        <span class="panel-title">全国合同示范文本库（{{ officialTemplates.length }}）</span>
-        <a href="https://htsfwb.samr.gov.cn" target="_blank" rel="noopener">前往市场监管总局示范文本库下载原文</a>
-      </div>
-      <div class="panel-body">
-        <div class="grid-4">
-          <div class="form-item">
-            <label class="form-label">分类</label>
-            <select v-model="templateFilter.category" class="select" @change="loadOfficialTemplates">
-              <option value="">全部分类</option>
-              <option v-for="item in OFFICIAL_CATEGORIES" :key="item.value" :value="item.value">
-                {{ item.label }}
-              </option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">名称 / GF 编号</label>
-            <input
-              v-model.trim="templateFilter.keyword"
-              class="input"
-              placeholder="如 GF—2025—2614"
-              @keyup.enter="loadOfficialTemplates"
-            />
-          </div>
-          <div class="form-item">
-            <label class="form-label">废止文本</label>
-            <select v-model="templateFilter.includeAbolished" class="select" @change="loadOfficialTemplates">
-              <option :value="false">不显示已废止</option>
-              <option :value="true">显示已废止（核对用）</option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label class="form-label">&nbsp;</label>
-            <button class="btn btn-primary" @click="loadOfficialTemplates">查询</button>
-          </div>
-        </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="loading" class="empty">加载中…</div>
-        <div v-else-if="!officialTemplates.length" class="empty">暂无示范文本</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>示范文本名称</th>
-                <th class="nowrap">GF 编号</th>
-                <th class="nowrap">分类</th>
-                <th class="nowrap">发布 / 施行</th>
-                <th class="nowrap">效力</th>
-                <th>风险提示与重点条款</th>
-                <th class="nowrap">原文</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in officialTemplates" :key="item.id">
-                <td>
-                  <div>{{ item.name }}</div>
-                  <div v-if="item.industryOnly" class="muted">
-                    行业专用，获取部门：{{ item.obtainDept || '对应主管部门' }}
-                  </div>
-                </td>
-                <td class="nowrap">{{ item.gfNo || '-' }}</td>
-                <td class="nowrap">{{ item.categoryLabel }}</td>
-                <td class="nowrap">
-                  {{ item.publishDate || '-' }}<br />
-                  <span class="muted">{{ item.effectiveDate || '-' }}</span>
-                </td>
-                <td class="nowrap">
-                  <span class="tag" :class="validityClass(item.validity)">{{ item.validityLabel }}</span>
-                  <div v-if="item.versionNo" class="muted">{{ item.versionNo }}</div>
-                </td>
-                <td>
-                  <div v-if="item.riskNotice" class="muted">风险提示：{{ item.riskNotice }}</div>
-                  <div v-if="item.keyClauses && item.keyClauses.length">
-                    重点条款：{{ item.keyClauses.join('、') }}
-                  </div>
-                  <div v-if="item.sealNote" class="muted">签章规范：{{ item.sealNote }}</div>
-                  <div v-if="item.equalityNote" class="muted">对等性：{{ item.equalityNote }}</div>
-                </td>
-                <td class="nowrap">
-                  <a v-if="item.docUrl" :href="item.docUrl" target="_blank" rel="noopener">下载</a>
-                  <span v-else class="muted">-</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="notice-box">
-          <div v-if="notices.templateNature">{{ notices.templateNature }}</div>
-          <div v-if="notices.baselineBasis">{{ notices.baselineBasis }}</div>
-          <div v-if="notices.industryOnly">{{ notices.industryOnly }}</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 引用详情 -->
-    <div v-if="citation" class="panel">
-      <div class="panel-head">
-        <span class="panel-title">正式引用</span>
-        <button class="btn btn-plain btn-sm" @click="citation = null">关闭</button>
-      </div>
-      <div class="panel-body">
-        <div class="desc">
-          <div class="desc-item">
-            <span class="desc-label">规范引用</span>
-            <span class="desc-value">{{ citation.citation }}</span>
-          </div>
-          <div class="desc-item">
-            <span class="desc-label">来源</span>
-            <span class="desc-value">{{ citation.sourceName }}（{{ citation.sourceType }}）</span>
-          </div>
-          <div class="desc-item">
-            <span class="desc-label">发布 / 施行</span>
-            <span class="desc-value">{{ citation.publishDate || '-' }} / {{ citation.effectiveDate || '-' }}</span>
-          </div>
-          <div class="desc-item">
-            <span class="desc-label">效力状态</span>
-            <span class="desc-value">{{ citation.validityLabel }}</span>
-          </div>
-          <div class="desc-item">
-            <span class="desc-label">条文原文</span>
-            <span class="desc-value">{{ citation.content }}</span>
-          </div>
-        </div>
-        <div v-if="citation.notices && citation.notices.length" class="notice-box" style="margin-top: 12px">
-          <div v-for="(text, i) in citation.notices" :key="i">{{ text }}</div>
-        </div>
-        <div class="row" style="margin-top: 12px">
-          <a v-if="citation.sourceUrl" :href="citation.sourceUrl" target="_blank" rel="noopener" class="btn btn-sm">
-            打开官方原文
-          </a>
-          <button class="btn btn-sm btn-plain" @click="copyCitation">复制引用</button>
-        </div>
-      </div>
-    </div>
+      <template #footer><button class="btn btn-primary" @click="copy">复制引用</button></template>
+    </Modal>
+    <Modal :visible="importing" title="导入内部审查依据" @close="importing = false">
+      <p>选择一条 JSON 格式的内部审查规则。导入后默认为停用，请核对来源后到系统管理启用。</p>
+      <details>
+        <summary>查看导入字段</summary>
+        <p>
+          必填字段为 ruleName、clauseType、riskLevel、riskDesc、suggestion 和 legalBasis。规则比对还需要填写
+          triggerExpr。可选字段包括 matchMode、basisTopic 和 sourceUrl。
+        </p>
+      </details>
+      <input type="file" aria-label="选择规则文件" accept=".json" @change="preview" />
+      <p v-if="pending">{{ pending.ruleName }} · {{ pending.legalBasis }}</p>
+      <template #footer
+        ><button class="btn" @click="importing = false">取消</button
+        ><button class="btn btn-primary" :disabled="!pending || saving" @click="save">
+          确认导入
+        </button></template
+      >
+    </Modal>
   </div>
 </template>
-
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import { ICONS } from '../icons'
+import { hasPerm } from '../session'
+import { riskText } from '../constants'
 import { api } from '../api'
 import { toast } from '../ui'
+import Modal from '../components/Modal.vue'
 
-const TABS = [
-  { value: 'sources', label: '来源目录' },
-  { value: 'provisions', label: '条文检索' },
-  { value: 'templates', label: '示范文本库' }
+const tabs = [
+  ['law', '法律法规'],
+  ['judicial', '司法解释'],
+  ['templates', '示范文本'],
+  ['rules', '内部审查规范']
 ]
-
-const OFFICIAL_CATEGORIES = [
-  { value: 'SALES', label: '买卖与销售' },
-  { value: 'LEASE', label: '租赁' },
-  { value: 'CONSTRUCTION', label: '建设工程' },
-  { value: 'SERVICE', label: '服务与承揽' },
-  { value: 'COMMISSION', label: '委托' },
-  { value: 'CUSTODY', label: '保管与仓储' },
-  { value: 'OTHER', label: '其他' }
-]
-
-const activeTab = ref('sources')
-const loading = ref(false)
-const sources = ref([])
-const provisions = ref([])
-const officialTemplates = ref([])
-const sourceTypes = ref([])
-const topics = ref([])
-const notices = ref({})
-const citation = ref(null)
-
-const sourceFilter = reactive({ sourceType: '', keyword: '', onlyValid: false })
-const provisionFilter = reactive({ topic: '', sourceId: '', keyword: '' })
-const templateFilter = reactive({ category: '', keyword: '', includeAbolished: false })
-
-const noticeList = computed(() => Object.values(notices.value).filter(Boolean))
-const industrySources = computed(() => sources.value.filter((s) => s.obtainDept))
-
-function validityClass(validity) {
-  if (validity === 'ABOLISHED') {
-    return 'tag-muted'
-  }
-  if (validity === 'VALID') {
-    return 'tag-strong'
-  }
-  return ''
-}
-
-async function loadNotices() {
-  try {
-    notices.value = (await api.legal.notices()) || {}
-  } catch (e) {
-    notices.value = {}
-  }
-}
-
-async function loadDictionaries() {
-  try {
-    sourceTypes.value = (await api.legal.sourceTypes()) || []
-    topics.value = (await api.legal.topics()) || []
-  } catch (e) {
-    sourceTypes.value = []
-    topics.value = []
-  }
-}
-
-async function loadSources() {
-  loading.value = true
-  try {
-    sources.value =
-      (await api.legal.sources({
-        sourceType: sourceFilter.sourceType || undefined,
-        keyword: sourceFilter.keyword || undefined,
-        onlyValid: sourceFilter.onlyValid ? true : undefined
-      })) || []
-  } catch (e) {
-    sources.value = []
-    toast(e.message, 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadProvisions() {
-  loading.value = true
-  try {
-    provisions.value =
-      (await api.legal.provisions({
-        topic: provisionFilter.topic || undefined,
-        sourceId: provisionFilter.sourceId || undefined,
-        keyword: provisionFilter.keyword || undefined
-      })) || []
-  } catch (e) {
-    provisions.value = []
-    toast(e.message, 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadOfficialTemplates() {
-  loading.value = true
-  try {
-    officialTemplates.value =
-      (await api.legal.officialTemplates({
-        category: templateFilter.category || undefined,
-        keyword: templateFilter.keyword || undefined,
-        includeAbolished: templateFilter.includeAbolished ? true : undefined
-      })) || []
-  } catch (e) {
-    officialTemplates.value = []
-    toast(e.message, 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function openCitation(id) {
-  try {
-    citation.value = await api.legal.citation(id)
-  } catch (e) {
-    toast(e.message, 'error')
-  }
-}
-
-async function copyCitation() {
-  const text = citation.value && citation.value.citation
-  if (!text) {
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(text)
-    toast('已复制引用', 'success')
-  } catch (e) {
-    toast('复制失败，请手动选择文本复制', 'error')
-  }
-}
-
-function switchTab(value) {
-  activeTab.value = value
-  if (value === 'sources' && !sources.value.length) {
-    loadSources()
-  }
-  if (value === 'provisions' && !provisions.value.length) {
-    if (!sources.value.length) {
-      loadSources()
-    }
-    loadProvisions()
-  }
-  if (value === 'templates' && !officialTemplates.value.length) {
-    loadOfficialTemplates()
-  }
-}
-
-onMounted(() => {
-  loadNotices()
-  loadDictionaries()
-  loadSources()
+const tab = ref('law')
+const sources = ref([]),
+  rules = ref([]),
+  templates = ref([]),
+  provisions = ref([]),
+  notes = ref([])
+const citation = ref(null),
+  loading = ref(true),
+  error = ref(''),
+  selected = ref(null)
+const type = ref(''),
+  topic = ref(''),
+  valid = ref(false),
+  more = ref(false),
+  keyword = ref('')
+const importing = ref(false),
+  pending = ref(null),
+  saving = ref(false)
+const isRules = computed(() => tab.value === 'rules')
+const showArticles = computed(() => ['law', 'judicial'].includes(tab.value))
+const rows = computed(() => {
+  if (isRules.value) return rules.value
+  if (tab.value === 'templates') return templates.value
+  return sources.value
+    .filter((s) => (s.sourceType === 'JUDICIAL_INTERPRETATION') === (tab.value === 'judicial'))
+    .sort((a, b) => b.provisionCount - a.provisionCount)
 })
+const types = computed(() => [...new Set(rows.value.map((r) => r.typeLabel || r.categoryLabel))])
+const topics = computed(() => [...new Set(provisions.value.map((p) => p.topicLabel).filter(Boolean))])
+function articleNumber(no) {
+  const nums = '零一二三四五六七八九'
+  const units = { 十: 10, 百: 100, 千: 1000 }
+  let sum = 0,
+    digit = 0
+  for (const c of no || '') {
+    if (nums.includes(c)) digit = nums.indexOf(c)
+    if (units[c]) {
+      sum += (digit || 1) * units[c]
+      digit = 0
+    }
+  }
+  return sum + digit
+}
+const filtered = computed(() => {
+  const terms = keyword.value.toLowerCase().split(/\s+/)
+  const matches = (text) => terms.every((w) => text.toLowerCase().includes(w))
+  return rows.value.flatMap((r) => {
+    if (
+      (valid.value && r.validity !== 'VALID') ||
+      (type.value && ![r.categoryLabel, r.typeLabel].includes(type.value))
+    )
+      return []
+    const meta = [
+      r.name,
+      r.ruleName,
+      r.legalBasis,
+      r.riskDesc,
+      r.gfNo,
+      r.authority,
+      r.categoryLabel,
+      r.riskNotice
+    ].join(' ')
+    const articles = showArticles.value
+      ? provisions.value.filter(
+          (p) =>
+            p.sourceName === r.name &&
+            (!topic.value || topic.value === p.topicLabel) &&
+            matches(
+              [meta, p.articleNo, articleNumber(p.articleNo), p.title, p.content, p.businessNote].join(' ')
+            )
+        )
+      : []
+    return articles.length || (!topic.value && matches(meta)) ? [{ ...r, articles }] : []
+  })
+})
+const active = computed(() => filtered.value.find((s) => s.id === selected.value) || filtered.value[0])
+const official = computed(() => {
+  const url = active.value?.officialUrl || active.value?.docUrl || active.value?.sourceUrl
+  return /^https?:\/\//i.test(url) ? url : ''
+})
+function linked(p) {
+  return rules.value.filter(
+    (r) =>
+      r.legalBasis?.includes(p.articleNo) && r.legalBasis.includes(p.sourceName.replace('中华人民共和国', ''))
+  )
+}
+function switchTo(v) {
+  tab.value = v
+  selected.value = null
+  keyword.value = ''
+  topic.value = ''
+  type.value = ''
+  valid.value = false
+  more.value = false
+}
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await Promise.all([
+      api.legal.sources(),
+      api.legal.provisions(),
+      api.legal.officialTemplates({ includeAbolished: true }),
+      api.clauseRules.list(),
+      api.legal.notices()
+    ])
+    sources.value = res[0]
+    provisions.value = res[1]
+    templates.value = res[2]
+    rules.value = res[3]
+    notes.value = Object.values(res[4]).filter(Boolean)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+async function cite(p) {
+  try {
+    citation.value = await api.legal.citation(p.id)
+  } catch (e) {
+    toast(e.message, 'error')
+  }
+}
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(citation.value.citation)
+    toast('已复制引用', 'success')
+  } catch {
+    toast('请手动选择引用文本复制', 'error')
+  }
+}
+async function preview(event) {
+  pending.value = null
+  const file = event.target.files[0]
+  if (!file) return
+  try {
+    if (file.size > 100000) throw new Error()
+    const obj = JSON.parse(await file.text())
+    const keys = [
+      'ruleName',
+      'clauseType',
+      'triggerExpr',
+      'riskLevel',
+      'riskDesc',
+      'suggestion',
+      'matchMode',
+      'legalBasis',
+      'basisTopic',
+      'sourceUrl'
+    ]
+    if (
+      !['ruleName', 'clauseType', 'riskLevel', 'riskDesc', 'suggestion', 'legalBasis'].every(
+        (k) => typeof obj[k] === 'string' && obj[k].trim()
+      ) ||
+      (obj.sourceUrl && !/^https?:\/\//i.test(obj.sourceUrl))
+    )
+      throw new Error()
+    pending.value = Object.fromEntries(keys.filter((k) => typeof obj[k] === 'string').map((k) => [k, obj[k]]))
+  } catch {
+    toast('请核对规则 JSON 中的名称、条款类型、等级、说明、建议和依据字段', 'error')
+  }
+}
+async function save() {
+  saving.value = true
+  try {
+    const result = await api.clauseRules.create({ ...pending.value, enabled: 0 })
+    rules.value.unshift(result)
+    importing.value = false
+    switchTo('rules')
+    selected.value = result.id
+    toast('已导入停用规则', 'success')
+  } catch (e) {
+    toast(e.message, 'error')
+  } finally {
+    saving.value = false
+  }
+}
+onMounted(load)
 </script>
+<style scoped>
+.toolbar {
+  min-height: 67px;
+  gap: 9px;
+}
+.search-field {
+  width: min(370px, 100%);
+  margin-left: auto;
+}
+.reader {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 2.03fr);
+  gap: var(--gap);
+}
+.reader > .sheet {
+  height: calc(100dvh - 236px);
+  min-height: 420px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.directory {
+  padding: 14px 0;
+}
+.directory button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 14px var(--gap);
+  background: white;
+  border: none;
+  border-bottom: 1px solid var(--border);
+}
+.directory button:hover {
+  background: #f8f8f6;
+}
+.directory .current {
+  background: #eeedea;
+  box-shadow: inset 4px 0 var(--ink);
+}
+.directory b {
+  font-size: 14px;
+  display: block;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.directory span {
+  color: #575755;
+}
+.document {
+  padding: 28px;
+}
+.document h2 {
+  font-size: 21px;
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+.document h3 {
+  font-size: 16px;
+}
+.document header {
+  padding-bottom: 26px;
+}
+.document section {
+  border-top: 1px solid var(--line);
+  padding: 27px 0;
+}
+.document p {
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.document .muted,
+.document details {
+  font-size: 12.5px;
+  color: #646461;
+}
+details {
+  margin-top: 10px;
+}
+summary {
+  cursor: pointer;
+}
+.text-btn {
+  margin-left: auto;
+  gap: 5px;
+}
+@media (max-width: 840px) {
+  .reader {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reader > .sheet {
+    height: auto;
+    min-height: 0;
+  }
+  .reader .directory {
+    max-height: 180px;
+  }
+  .document {
+    padding: 16px;
+  }
+  .search-field {
+    width: auto;
+    flex: 1;
+    min-width: 180px;
+  }
+}
+</style>

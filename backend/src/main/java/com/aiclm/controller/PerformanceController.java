@@ -9,12 +9,14 @@ import com.aiclm.service.PerformanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * 履约台账与节点完成登记
@@ -28,14 +30,14 @@ public class PerformanceController {
 
     @PreAuthorize("hasAuthority('performance:read')")
     @GetMapping("/ledger")
-    public ApiResponse<PageResult<NodeVO>> ledger(@RequestParam(defaultValue = "1") Integer page,
-                                                  @RequestParam(defaultValue = "20") Integer size,
-                                                  @RequestParam(required = false) String status,
-                                                  @RequestParam(required = false) Boolean overdueOnly,
-                                                  @RequestParam(required = false) Boolean abnormalOnly,
-                                                  @RequestParam(required = false) Long contractId) {
-        return ApiResponse.ok(performanceService.ledger(
-                new LedgerQuery(page, size, status, overdueOnly, abnormalOnly, contractId)));
+    public ApiResponse<PageResult<NodeVO>> ledger(@ModelAttribute LedgerQuery query) {
+        return ApiResponse.ok(performanceService.ledger(query));
+    }
+
+    @PreAuthorize("hasAuthority('performance:read')")
+    @GetMapping("/summary")
+    public ApiResponse<Map<String, Object>> summary(@ModelAttribute LedgerQuery query) {
+        return ApiResponse.ok(performanceService.summary(query));
     }
 
     /** 登记节点完成或维护节点信息（责任人或财务人员） */

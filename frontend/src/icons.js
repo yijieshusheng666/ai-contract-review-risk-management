@@ -9,6 +9,17 @@ const svg = (paths) =>
   '</svg>'
 
 export const ICONS = {
+  plus: svg('<path d="M5 12h14M12 5v14"/>'),
+  download: svg('<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'),
+  upload: svg('<path d="M12 16V3M7 8l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'),
+  eye: svg('<path d="M1 12Q12-4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3.5"/>'),
+  hidden: svg('<path d="M2 2l20 20M4.5 8Q3 9 1 12q6 9 14 7M9 5q8-2 14 7l-3 4M9 9a4 4 0 0 0 6 6"/>'),
+  menu: svg('<path d="M3 5h18M3 12h18M3 19h18"/>'),
+  filters: svg('<path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>'),
+  check: svg('<path d="m3 12 6 6L21 5"/>'),
+  next: svg('<path d="m9 5 7 7-7 7"/>'),
+  send: svg('<path d="m3 3 19 9L3 21l3-9z" fill="currentColor"/><path d="M5 12h9" stroke="white"/>'),
+  copy: svg('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v12h2"/>'),
   // 工作台：四宫格
   home: svg(
     '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/>' +
@@ -21,27 +32,10 @@ export const ICONS = {
     '<path d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-7"/>' +
       '<path d="M18.4 3.6a1.9 1.9 0 0 1 2.7 2.7L13 14.4l-3.4.8.8-3.4 7.9-8.2z"/>'
   ),
-  // 合同列表：层叠文档
-  contracts: svg(
-    '<path d="M8 3.5h7l4 4v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/>' +
-      '<path d="M14.5 3.5v4h4"/><path d="M9.5 12.5h6"/><path d="M9.5 16h4"/>'
-  ),
-  // 履约台账：日历对勾
-  performance: svg(
-    '<rect x="3.5" y="4.5" width="17" height="16" rx="2.2"/>' +
-      '<path d="M3.5 9.5h17"/><path d="M8 3v3"/><path d="M16 3v3"/>' +
-      '<path d="M9 14.8l2.1 2.1 4-4.2"/>'
-  ),
-  // 模板库：版式
-  templates: svg(
-    '<rect x="3.5" y="3.5" width="17" height="17" rx="2.2"/>' +
-      '<path d="M3.5 9h17"/><path d="M9.5 9v11.5"/>'
-  ),
-  // 智能分析：对话气泡
-  chat: svg(
-    '<path d="M20 12.5a7.5 7.5 0 0 1-11 6.6L4 20.5l1.5-4.4A7.5 7.5 0 1 1 20 12.5z"/>' +
-      '<path d="M9.2 11.4h5.6"/><path d="M9.2 14.6h3.4"/>'
-  ),
+  contracts: svg('<path d="M9 6h12M9 12h12M9 18h12M4 6h.5M4 12h.5M4 18h.5"/>'),
+  performance: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h5M8 12h8M8 16h8"/>'),
+  templates: svg('<path d="M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2ZM12 6v15"/>'),
+  chat: svg('<circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/>'),
   // 法律依据库：天平（简化为立柱 + 两侧托盘，缩小后仍可辨认）
   legal: svg(
     '<path d="M12 4.5v15"/>' +
@@ -50,13 +44,7 @@ export const ICONS = {
       '<path d="M5 7.5 2.8 13a2.3 2.3 0 0 0 4.4 0L5 7.5z"/>' +
       '<path d="M19 7.5 16.8 13a2.3 2.3 0 0 0 4.4 0L19 7.5z"/>'
   ),
-  // 模型配置：芯片
-  model: svg(
-    '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>' +
-      '<rect x="9.8" y="9.8" width="4.4" height="4.4" rx="0.8"/>' +
-      '<path d="M9.5 3.5v3"/><path d="M14.5 3.5v3"/><path d="M9.5 17.5v3"/><path d="M14.5 17.5v3"/>' +
-      '<path d="M3.5 9.5h3"/><path d="M3.5 14.5h3"/><path d="M17.5 9.5h3"/><path d="M17.5 14.5h3"/>'
-  ),
+  model: svg('<path d="m12 2 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10"/>'),
   // 统计报表：柱状图
   reports: svg(
     '<path d="M4 20h16"/>' +

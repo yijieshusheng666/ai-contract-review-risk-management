@@ -295,3 +295,16 @@ export function parseJsonField(text, fallback) {
     return fallback
   }
 }
+
+export function yuan(amount) {
+  if (amount == null || amount === '') return '—'
+  return '¥' + Number(amount).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+}
+
+export function riskText(level) {
+  return level ? labelOf(RISK_LEVELS, level) + '风险' : '未评估'
+}
+
+export function localDay(date) {
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-')
+}

@@ -4,6 +4,7 @@ import router from './router'
 import { api, onUnauthorized } from './api'
 import { session, saveSession, clearSession } from './session'
 import './styles.css'
+import './workspace.css'
 
 let mounted = false
 

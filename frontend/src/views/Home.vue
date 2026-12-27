@@ -1,526 +1,259 @@
 <template>
-  <div class="home-sections">
-    <!-- 统计概览 -->
-    <section v-if="visible('overview')" class="panel" :style="{ order: orderOf('overview') }">
-      <div class="panel-head">
-        <span class="panel-title">统计概览（全部合同）</span>
-        <router-link class="btn btn-sm" to="/reports">查看报表</router-link>
-      </div>
-      <div class="panel-body">
-        <div v-if="errors.overview" class="error-box">{{ errors.overview }}</div>
-        <div class="stat-row" style="margin-bottom: 0">
-          <div class="stat-card">
-            <div class="stat-label">合同总数</div>
-            <div class="stat-value">{{ summary.totalContracts }}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">合同总金额（元）</div>
-            <div class="stat-value">{{ formatAmount(summary.totalAmount) }}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">履约异常合同</div>
-            <div class="stat-value">{{ summary.abnormalContracts }}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 待我审批 -->
-    <section v-if="visible('approvals')" class="panel" :style="{ order: orderOf('approvals') }">
-      <div class="panel-head">
-        <span class="panel-title">待我审批（{{ approvals.total }}）</span>
-        <button class="btn btn-sm" @click="loadApprovals">刷新</button>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="errors.approvals" class="error-box" style="margin: 12px">{{ errors.approvals }}</div>
-        <div v-else-if="!approvals.list.length" class="empty">暂无待办审批</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>合同编号</th>
-                <th>合同标题</th>
-                <th>类型</th>
-                <th class="num">金额（元）</th>
-                <th>风险等级</th>
-                <th>当前节点</th>
-                <th>发起时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in approvals.list" :key="item.nodeId">
-                <td class="nowrap">{{ item.contractNo }}</td>
-                <td>{{ item.title }}</td>
-                <td class="nowrap">{{ labelOf(CONTRACT_TYPES, item.type) }}</td>
-                <td class="num">{{ formatAmount(item.amount) }}</td>
-                <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
-                    {{ labelOf(RISK_LEVELS, item.riskLevel) }}
-                  </span>
-                </td>
-                <td class="nowrap">{{ item.nodeName }}</td>
-                <td class="nowrap">{{ item.startedAt }}</td>
-                <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId + '?tab=approval'">去处理</router-link>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- 法务待复核队列 -->
-    <section v-if="visible('reviewQueue')" class="panel" :style="{ order: orderOf('reviewQueue') }">
-      <div class="panel-head">
-        <span class="panel-title">待复核队列（{{ reviewQueue.total }}）</span>
-        <button class="btn btn-sm" @click="loadReviewQueue">刷新</button>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="errors.reviewQueue" class="error-box" style="margin: 12px">{{ errors.reviewQueue }}</div>
-        <div v-else-if="!reviewQueue.list.length" class="empty">暂无待复核合同</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>合同编号</th>
-                <th>合同标题</th>
-                <th>类型</th>
-                <th class="num">金额（元）</th>
-                <th>风险等级</th>
-                <th class="num">未复核项</th>
-                <th class="num">高风险项</th>
-                <th>经办人</th>
-                <th>更新时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in reviewQueue.list" :key="item.contractId">
-                <td class="nowrap">{{ item.contractNo }}</td>
-                <td>{{ item.title }}</td>
-                <td class="nowrap">{{ labelOf(CONTRACT_TYPES, item.type) }}</td>
-                <td class="num">{{ formatAmount(item.amount) }}</td>
-                <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
-                    {{ labelOf(RISK_LEVELS, item.riskLevel) }}
-                  </span>
-                </td>
-                <td class="num">{{ item.unreviewedCount }}</td>
-                <td class="num">{{ item.highRiskCount }}</td>
-                <td class="nowrap">{{ item.ownerName }}</td>
-                <td class="nowrap">{{ item.updatedAt }}</td>
-                <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + item.contractId + '?tab=review'">去复核</router-link>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- 风险分布 -->
-    <section v-if="visible('riskDist')" class="panel" :style="{ order: orderOf('riskDist') }">
-      <div class="panel-head">
-        <span class="panel-title">风险等级分布</span>
-        <span class="muted">点击条目查看明细</span>
-      </div>
-      <div class="panel-body">
-        <div v-if="errors.riskDist" class="error-box">{{ errors.riskDist }}</div>
-        <div v-else-if="!riskBars.length" class="empty">暂无数据</div>
-        <div v-else class="bar-list">
-          <div
-            v-for="bar in riskBars"
-            :key="bar.value"
-            class="bar-row"
-            @click="drillRisk(bar.value)"
-          >
-            <span>{{ bar.label }}</span>
-            <div class="bar-track"><div class="bar-fill" :style="{ width: bar.percent + '%' }"></div></div>
-            <span class="bar-value">{{ bar.count }} 份</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 合同进度 -->
-    <section v-if="visible('contracts')" class="panel" :style="{ order: orderOf('contracts') }">
-      <div class="panel-head">
-        <span class="panel-title">{{ contractsTitle }}（{{ contracts.total }}）</span>
-        <div class="row">
-          <router-link class="btn btn-sm" to="/contracts">全部合同</router-link>
-          <button class="btn btn-sm" @click="loadContracts">刷新</button>
-        </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="errors.contracts" class="error-box" style="margin: 12px">{{ errors.contracts }}</div>
-        <div v-else-if="!contracts.list.length" class="empty">暂无合同</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>合同编号</th>
-                <th>合同标题</th>
-                <th>类型</th>
-                <th>相对方</th>
-                <th class="num">金额（元）</th>
-                <th>状态</th>
-                <th>风险等级</th>
-                <th>签署日期</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in contracts.list" :key="item.id">
-                <td class="nowrap">{{ item.contractNo }}</td>
-                <td>{{ item.title }}</td>
-                <td class="nowrap">{{ labelOf(CONTRACT_TYPES, item.type) }}</td>
-                <td>{{ item.partyName }}</td>
-                <td class="num">{{ formatAmount(item.amount) }}</td>
-                <td class="nowrap">
-                  <span class="tag">{{ labelOf(CONTRACT_STATUS, item.status) }}</span>
-                </td>
-                <td class="nowrap">
-                  <span class="tag" :class="{ 'tag-danger': item.riskLevel === 'HIGH' }">
-                    {{ labelOf(RISK_LEVELS, item.riskLevel) }}
-                  </span>
-                </td>
-                <td class="nowrap">{{ item.signDate || '-' }}</td>
-                <td class="nowrap">
-                  <router-link class="btn btn-sm" :to="'/contracts/' + item.id">查看</router-link>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- 履约待办 -->
-    <section v-if="visible('performance')" class="panel" :style="{ order: orderOf('performance') }">
-      <div class="panel-head">
-        <span class="panel-title">履约待办节点（{{ performance.total }}）</span>
-        <div class="row">
-          <router-link class="btn btn-sm" to="/performance">进入台账</router-link>
-          <button class="btn btn-sm" @click="loadPerformance">刷新</button>
-        </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="errors.performance" class="error-box" style="margin: 12px">{{ errors.performance }}</div>
-        <div v-else-if="!performance.list.length" class="empty">暂无待处理节点</div>
-        <div v-else class="table-wrap">
-          <table class="table">
+  <div class="stack">
+    <div v-if="errors.length" class="error-box">
+      {{ errors.join('，') }} <button class="text-btn" @click="load">重新加载</button>
+    </div>
+    <div class="metrics">
+      <router-link class="metric" :to="canRead ? '/contracts?status=APPROVING' : '/reports'">
+        {{ canRead ? '待审批合同' : '合同总数'
+        }}<b>{{ (canRead ? counts.APPROVING : summary.totalContracts) || 0 }}</b>
+        <span>{{
+          hasPerm('approval:write')
+            ? '待我审批 ' + approvals.total + ' 份'
+            : canRead
+              ? '当前审批流程中'
+              : '统计范围内'
+        }}</span>
+      </router-link>
+      <router-link class="metric" :to="canRead ? '/contracts?riskLevel=HIGH' : '/reports'"
+        >高风险预警<b>{{ high }}</b>
+        <span :class="{ hot: high }">{{ high ? '需关注高风险合同' : '暂无高风险合同' }}</span>
+      </router-link>
+      <router-link class="metric" to="/reports"
+        >本月签署金额<b :class="{ large: monthly.amount >= 100000000 }">{{ yuan(monthly.amount) }}</b>
+        <span>{{ monthly.count }} 份合同</span>
+      </router-link>
+      <router-link v-if="hasPerm('performance:read')" class="metric" to="/performance?tab=fortnight"
+        >即将到期节点<b>{{ due.fortnight || 0 }}</b
+        ><span>未来 14 天内</span></router-link
+      >
+      <router-link v-else class="metric" to="/messages"
+        >未读消息<b>{{ messages.total }}</b
+        ><span>查看站内消息</span></router-link
+      >
+    </div>
+    <div class="split-grid">
+      <section class="sheet padded">
+        <h2>
+          <router-link :to="canRead ? '/contracts' : '/performance'">{{
+            canRead ? '近期合同' : '近期履约节点'
+          }}</router-link>
+        </h2>
+        <ContractTable v-if="contracts.length" :rows="contracts" compact />
+        <div v-else-if="!canRead && nodes.length" class="table-wrap">
+          <table class="data-table">
             <thead>
               <tr>
                 <th>合同编号</th>
                 <th>节点</th>
-                <th>类型</th>
-                <th>到期日</th>
-                <th class="num">剩余天数</th>
-                <th>责任人</th>
-                <th>标识</th>
-                <th>操作</th>
+                <th>负责人</th>
+                <th>计划日期</th>
               </tr>
             </thead>
             <tbody>
-              <tr
-                v-for="node in performance.list"
-                :key="node.id"
-                :class="{ 'row-marked': isOverdue(node) || node.abnormal === 1 }"
-              >
-                <td class="nowrap">{{ node.contractNo }}</td>
-                <td>{{ node.nodeName }}</td>
-                <td class="nowrap">{{ labelOf(NODE_TYPES, node.nodeType) }}</td>
-                <td class="nowrap">{{ node.dueDate }}</td>
-                <td class="num">{{ node.daysUntilDue }}</td>
-                <td class="nowrap">{{ node.ownerName }}</td>
-                <td class="nowrap">
-                  <span v-if="isOverdue(node)" class="tag tag-strong">已逾期</span>
-                  <span v-if="node.abnormal === 1" class="tag tag-strong">履约异常</span>
-                  <span v-if="!isOverdue(node) && node.abnormal !== 1" class="muted">-</span>
-                </td>
-                <td class="nowrap">
-                  <router-link v-if="hasPerm('contract:read')" class="btn btn-sm" :to="'/contracts/' + node.contractId">查看</router-link>
-                </td>
+              <tr v-for="n in nodes" :key="n.id">
+                <td>{{ n.contractNo }}</td>
+                <td>{{ n.nodeName }}</td>
+                <td>{{ n.ownerName }}</td>
+                <td>{{ n.dueDate }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </div>
-    </section>
-
-    <!-- 未读消息 -->
-    <section v-if="visible('messages')" class="panel" :style="{ order: orderOf('messages') }">
-      <div class="panel-head">
-        <span class="panel-title">未读消息（{{ messages.total }}）</span>
-        <div class="row">
-          <router-link class="btn btn-sm" to="/messages">全部消息</router-link>
-          <button class="btn btn-sm" @click="loadMessages">刷新</button>
+        <div v-else class="empty">{{ busy ? '加载中…' : '暂无近期记录' }}</div>
+      </section>
+      <section class="sheet padded">
+        <div class="task-head">
+          <h2>风险预警与待办</h2>
+          <button v-if="approvals.total > 8" class="text-btn muted" @click="nextBatch('approvals')">
+            审批 {{ pages.approvals }}/{{ Math.ceil(approvals.total / 8) }} ›
+          </button>
+          <button v-if="reviews.total > 8" class="text-btn muted" @click="nextBatch('reviews')">
+            复核 {{ pages.reviews }}/{{ Math.ceil(reviews.total / 8) }} ›
+          </button>
         </div>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="errors.messages" class="error-box" style="margin: 12px">{{ errors.messages }}</div>
-        <div v-else-if="!messages.list.length" class="empty">暂无未读消息</div>
-        <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>类型</th>
-                <th>标题</th>
-                <th>内容</th>
-                <th>时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in messages.list" :key="item.id">
-                <td class="nowrap">{{ labelOf(NOTIFY_TYPES, item.type) }}</td>
-                <td class="nowrap">{{ item.title }}</td>
-                <td>{{ item.content }}</td>
-                <td class="nowrap">{{ item.createdAt }}</td>
-                <td class="nowrap">
-                  <button class="btn btn-sm" @click="markRead(item)">标记已读</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="tasks" ref="taskList" v-if="tasks.length">
+          <router-link class="task" v-for="t in tasks" :key="t.key" :to="t.to" :class="t.level">
+            <div>
+              <div class="cut" :title="t.name">{{ t.name }}</div>
+              <small>{{ t.date }} · {{ t.state }}</small>
+            </div>
+            <span class="icon" v-html="ICONS.next"></span>
+          </router-link>
         </div>
-      </div>
-    </section>
+        <div v-else class="empty">{{ busy ? '加载中…' : '当前没有待处理事项' }}</div>
+      </section>
+    </div>
   </div>
 </template>
-
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { api } from '../api'
-import { session, hasPerm, hasAnyRole } from '../session'
-import {
-  CONTRACT_STATUS,
-  CONTRACT_TYPES,
-  NODE_TYPES,
-  NOTIFY_TYPES,
-  RISK_LEVELS,
-  formatAmount,
-  labelOf
-} from '../constants'
-import { toast } from '../ui'
+import { ICONS } from '../icons'
+import { hasPerm, hasAnyRole } from '../session'
+import { yuan } from '../constants'
+import ContractTable from '../components/ContractTable.vue'
 
-const router = useRouter()
-
-const errors = reactive({
-  overview: '',
-  approvals: '',
-  reviewQueue: '',
-  riskDist: '',
-  contracts: '',
-  performance: '',
-  messages: ''
-})
-
-const summary = ref({ year: '', totalContracts: 0, totalAmount: 0, abnormalContracts: 0 })
-const approvals = reactive({ total: 0, list: [] })
-const reviewQueue = reactive({ total: 0, list: [] })
-const contracts = reactive({ total: 0, list: [] })
-const performance = reactive({ total: 0, list: [] })
-const messages = reactive({ total: 0, list: [] })
-const riskDistribution = ref([])
-
-const isLegal = computed(() => hasAnyRole(['LEGAL_REVIEWER', 'LEGAL_DIRECTOR']))
-const isFinance = computed(() => hasAnyRole(['FINANCE']))
-const isAdmin = computed(() => hasAnyRole(['ADMIN']))
-const isManager = computed(() => hasAnyRole(['DEPT_HEAD', 'LEADER']))
-
-const sections = computed(() => {
-  const list = []
-  if (isLegal.value) {
-    list.push('reviewQueue', 'riskDist')
-  }
-  if (isAdmin.value) {
-    list.push('overview')
-  }
-  if (hasPerm('approval:write')) {
-    list.push('approvals')
-  }
-  if (hasPerm('contract:read')) {
-    list.push('contracts')
-  }
-  if (hasPerm('performance:read')) {
-    list.push('performance')
-  }
-  if (hasPerm('notify:read')) {
-    list.push('messages')
-  }
-  return list
-})
-
-/** 按角色定制首页顺序：经办人先看本人合同进度，法务先看待复核队列与风险分布 */
-const order = computed(() => {
-  if (isLegal.value) {
-    return ['reviewQueue', 'riskDist', 'approvals', 'contracts', 'performance', 'messages', 'overview']
-  }
-  if (isFinance.value) {
-    return ['performance', 'contracts', 'messages', 'approvals', 'overview']
-  }
-  if (isAdmin.value) {
-    return ['overview', 'performance', 'messages', 'approvals', 'contracts']
-  }
-  if (isManager.value) {
-    return ['approvals', 'contracts', 'performance', 'messages', 'overview']
-  }
-  return ['contracts', 'approvals', 'performance', 'messages', 'overview']
-})
-
-const contractsTitle = computed(() => {
-  const scope = session.user && session.user.dataScope
-  if (scope === 'ALL') {
-    return '合同进度（全公司）'
-  }
-  if (scope === 'DEPT') {
-    return '合同进度（本部门）'
-  }
-  return '本人合同进度'
-})
-
-const riskBars = computed(() => {
-  const list = riskDistribution.value || []
-  const max = list.reduce((acc, item) => Math.max(acc, Number(item.count) || 0), 0)
-  return list.map((item) => ({
-    value: item.riskLevel,
-    label: labelOf(RISK_LEVELS, item.riskLevel) + '风险',
-    count: item.count,
-    percent: max > 0 ? Math.round((Number(item.count) / max) * 100) : 0
+const canRead = hasPerm('contract:read')
+const contracts = ref([])
+const nodes = ref([])
+const approvals = ref({ list: [], total: 0 })
+const reviews = ref({ list: [], total: 0 })
+const messages = ref({ list: [], total: 0 })
+const summary = ref({})
+const due = ref({})
+const counts = ref({})
+const busy = ref(true)
+const errors = ref([])
+const high = computed(
+  () => summary.value.riskLevelDistribution?.find((x) => x.riskLevel === 'HIGH')?.count || 0
+)
+const monthly = computed(
+  () => summary.value.monthlySignAmount?.[new Date().getMonth()] || { amount: 0, count: 0 }
+)
+function relative(time) {
+  const mins = (Date.now() - Date.parse((time || '').replace(' ', 'T'))) / 60000
+  if (mins >= 0 && mins < 1) return '刚刚'
+  if (mins >= 1 && mins < 60) return Math.floor(mins) + '分钟前'
+  if (mins >= 60 && mins < 1440) return Math.floor(mins / 60) + '小时前'
+  return time?.slice(0, 10) || '—'
+}
+const tasks = computed(() => [
+  ...approvals.value.list.map((t) => ({
+    key: 'a' + t.nodeId,
+    name: t.contractNo + ' ' + t.title,
+    date: relative(t.startedAt),
+    state: '待审批',
+    level: t.riskLevel,
+    to: '/contracts/' + t.contractId + '?tab=approval'
+  })),
+  ...reviews.value.list.map((t) => ({
+    key: 'r' + t.contractId,
+    name: t.contractNo + ' ' + t.title,
+    date: relative(t.updatedAt),
+    state: '待复核',
+    level: t.riskLevel,
+    to: '/contracts/' + t.contractId + '?tab=review'
+  })),
+  ...nodes.value
+    .filter((t) => t.daysUntilDue <= 14)
+    .map((t) => ({
+      key: 'n' + t.id,
+      name: t.contractNo + ' ' + t.nodeName,
+      date: t.dueDate,
+      state: t.daysUntilDue < 0 ? '已逾期' : '即将到期',
+      level: t.daysUntilDue < 0 ? 'HIGH' : 'MEDIUM',
+      to: '/performance'
+    })),
+  ...messages.value.list.map((t) => ({
+    key: 'm' + t.id,
+    name: t.title,
+    date: relative(t.createdAt),
+    state: '未读',
+    to: '/messages'
   }))
-})
-
-function visible(name) {
-  return sections.value.includes(name)
-}
-
-function orderOf(name) {
-  const index = order.value.indexOf(name)
-  return index < 0 ? 99 : index
-}
-
-function isOverdue(node) {
-  return node.status === 'PENDING' && node.daysUntilDue !== null && node.daysUntilDue < 0
-}
-
-async function loadOverview() {
-  if (!hasPerm('report:read')) {
-    return
-  }
-  errors.overview = ''
-  errors.riskDist = ''
+])
+const pages = reactive({ approvals: 1, reviews: 1 })
+const taskList = ref(null)
+async function nextBatch(name) {
+  const queue = name === 'approvals' ? approvals : reviews
+  const page = pages[name] * 8 < queue.value.total ? pages[name] + 1 : 1
   try {
-    const data = await api.reports.summary()
-    summary.value = data
-    riskDistribution.value = data.riskLevelDistribution || []
+    queue.value = await api[name].pending(page, 8)
+    pages[name] = page
+    taskList.value?.scrollTo(0, 0)
   } catch (e) {
-    errors.overview = e.message
-    errors.riskDist = e.message
+    errors.value = [e.message]
   }
 }
-
-async function loadApprovals() {
-  if (!hasPerm('approval:write')) {
-    return
-  }
-  errors.approvals = ''
-  try {
-    const data = await api.approvals.pending(1, 8)
-    approvals.total = data.total
-    approvals.list = data.list || []
-  } catch (e) {
-    errors.approvals = e.message
-  }
+async function load() {
+  busy.value = true
+  errors.value = []
+  const take = (request, target, list = false) =>
+    request
+      .then((data) => {
+        target.value = list ? data.list : data
+      })
+      .catch((e) => {
+        if (!errors.value.includes(e.message)) errors.value.push(e.message)
+      })
+  await Promise.all([
+    hasPerm('report:read') && take(api.reports.summary(), summary),
+    canRead && take(api.contracts.list({ size: 5 }), contracts, true),
+    canRead && take(api.contracts.counts({}), counts),
+    hasPerm('approval:write') && take(api.approvals.pending(1, 8), approvals),
+    hasAnyRole(['LEGAL_REVIEWER', 'LEGAL_DIRECTOR']) && take(api.reviews.pending(1, 8), reviews),
+    hasPerm('notify:read') && take(api.notifications.list(1, 8, true), messages),
+    hasPerm('performance:read') && take(api.performance.summary({}), due),
+    hasPerm('performance:read') && take(api.performance.ledger({ size: 5, status: 'PENDING' }), nodes, true)
+  ])
+  busy.value = false
 }
-
-async function loadReviewQueue() {
-  if (!isLegal.value || !hasPerm('review:read')) {
-    return
-  }
-  errors.reviewQueue = ''
-  try {
-    const data = await api.reviews.pending(1, 8)
-    reviewQueue.total = data.total
-    reviewQueue.list = data.list || []
-  } catch (e) {
-    errors.reviewQueue = e.message
-  }
-}
-
-async function loadContracts() {
-  if (!hasPerm('contract:read')) {
-    return
-  }
-  errors.contracts = ''
-  try {
-    const data = await api.contracts.list({ page: 1, size: 8 })
-    contracts.total = data.total
-    contracts.list = data.list || []
-  } catch (e) {
-    errors.contracts = e.message
-  }
-}
-
-async function loadPerformance() {
-  if (!hasPerm('performance:read')) {
-    return
-  }
-  errors.performance = ''
-  try {
-    const data = await api.performance.ledger({ page: 1, size: 8, status: 'PENDING' })
-    performance.total = data.total
-    performance.list = data.list || []
-  } catch (e) {
-    errors.performance = e.message
-  }
-}
-
-async function loadMessages() {
-  if (!hasPerm('notify:read')) {
-    return
-  }
-  errors.messages = ''
-  try {
-    const data = await api.notifications.list(1, 8, true)
-    messages.total = data.total
-    messages.list = data.list || []
-  } catch (e) {
-    errors.messages = e.message
-  }
-}
-
-async function markRead(item) {
-  try {
-    await api.notifications.markRead(item.id)
-    toast('已标记为已读', 'success')
-    loadMessages()
-  } catch (e) {
-    toast(e.message, 'error')
-  }
-}
-
-function drillRisk(level) {
-  router.push({ path: '/contracts', query: { riskLevel: level } })
-}
-
-onMounted(() => {
-  loadOverview()
-  loadApprovals()
-  loadReviewQueue()
-  loadContracts()
-  loadPerformance()
-  loadMessages()
-})
+onMounted(load)
 </script>
-
 <style scoped>
-.home-sections {
+h2 {
+  margin-bottom: 20px;
+}
+.metric b.large {
+  font-size: clamp(18px, 1.55vw, 26px);
+}
+.task-head {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 8px;
+}
+.task-head h2 {
+  margin-right: auto;
+}
+.task-head button {
+  font-size: 11px;
+}
+.tasks {
+  max-height: 276px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 69px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+.task:hover {
+  background: var(--fill);
+  text-decoration: none;
+}
+.task:last-child {
+  border: none;
+}
+.task::before {
+  content: '';
+  width: 4px;
+  height: 40px;
+  background: #d5d5d1;
+  border-radius: 3px;
+}
+.task.HIGH::before {
+  background: #9f302e;
+}
+.task.MEDIUM::before {
+  background: #e5b039;
+}
+.task > div {
+  min-width: 0;
+  flex: 1;
+}
+.task small {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.task .icon {
+  color: #777;
 }
 </style>

@@ -22,6 +22,7 @@ import com.aiclm.dto.ContractDtos.VersionVO;
 import com.aiclm.dto.PerformanceDtos.ChangeRequest;
 import com.aiclm.dto.PerformanceDtos.ChangeVO;
 import com.aiclm.dto.PerformanceDtos.ContentUpdateRequest;
+import com.aiclm.dto.PerformanceDtos.LedgerQuery;
 import com.aiclm.dto.PerformanceDtos.NodeCreateRequest;
 import com.aiclm.dto.PerformanceDtos.SealRequest;
 import com.aiclm.dto.PerformanceDtos.SignCallbackRequest;
@@ -704,7 +705,46 @@ public class ContractService {
         return csv.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    public Map<String, Long> counts(ContractQuery query) {
+        var wrapper = buildQuery(query, false);
+        var rows = contractMapper.selectMaps(wrapper.select("status", "COUNT(*) AS qty").groupBy("status"));
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (var row : rows) {
+            long count = ((Number) row.get("qty")).longValue();
+            counts.put((String) row.get("status"), count);
+            counts.merge("ALL", count, Long::sum);
+        }
+        return counts;
+    }
+
+    public byte[] exportLedger(LedgerQuery query, String operationPassword) {
+        verifyOperationPassword(operationPassword);
+        int limit = Math.max(1, Math.min(configService.getInt("export.max_rows", 1000), 1000));
+        StringBuilder csv = new StringBuilder("\uFEFF合同编号,合同名称,节点,计划日期,节点金额,负责人,状态\n");
+        long total;
+        int page = 1;
+        do {
+            var data = performanceService.ledger(new LedgerQuery(page, 200,
+                    query.status(), query.overdueOnly(), query.abnormalOnly(), query.contractId(),
+                    query.nodeType(), query.keyword(), query.dueIn()));
+            total = data.total();
+            if (total > limit) throw BizException.conflict("请缩小范围至 " + limit + " 个节点以内");
+            for (var row : data.list()) {
+                csv.append(join(row.contractNo())).append(',').append(join(row.contractTitle())).append(',')
+                        .append(join(row.nodeName())).append(',').append(join(row.dueDate())).append(',')
+                        .append(row.amount() == null ? "" : row.amount().toPlainString()).append(',')
+                        .append(join(row.ownerName())).append(',').append(join(row.status())).append('\n');
+            }
+        } while (page++ * 200 < total);
+        auditService.record(Consts.AUDIT_EXPORT, "performance_node", null, "导出履约台账 " + total + " 条");
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     private QueryWrapper<Contract> buildQuery(ContractQuery query) {
+        return buildQuery(query, true);
+    }
+
+    private QueryWrapper<Contract> buildQuery(ContractQuery query, boolean filterStatus) {
         if (query.amountMin() != null && query.amountMax() != null
                 && query.amountMin().compareTo(query.amountMax()) > 0) {
             throw BizException.badRequest("金额下限不能大于上限");
@@ -716,6 +756,11 @@ public class ContractService {
         }
         QueryWrapper<Contract> wrapper = new QueryWrapper<>();
         dataScopeService.applyScope(wrapper);
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            String kw = query.keyword().trim();
+            wrapper.and(w -> w.like("contract_no", kw).or().like("title", kw)
+                    .or().apply("party_id IN (SELECT id FROM party WHERE name LIKE {0})", "%" + kw + "%"));
+        }
         if (query.contractNo() != null && !query.contractNo().isBlank()) {
             wrapper.like("contract_no", query.contractNo());
         }
@@ -743,7 +788,7 @@ public class ContractService {
         if (query.type() != null && !query.type().isBlank()) {
             wrapper.eq("type", query.type());
         }
-        if (query.status() != null && !query.status().isBlank()) {
+        if (filterStatus && query.status() != null && !query.status().isBlank()) {
             wrapper.eq("status", query.status());
         }
         if (query.riskLevel() != null && !query.riskLevel().isBlank()) {
@@ -753,7 +798,7 @@ public class ContractService {
                 wrapper.eq("risk_level", query.riskLevel());
             }
         }
-        wrapper.orderByDesc("id");
+        if (filterStatus) wrapper.orderByDesc("updated_at", "id");
         return wrapper;
     }
 
@@ -772,7 +817,7 @@ public class ContractService {
                         c.getAmount(), partyNames.get(c.getPartyId()), c.getStatus(), c.getRiskLevel(),
                         orgService.userName(c.getOwnerId()), deptNames.get(c.getDeptId()),
                         DateUtils.format(c.getSignDate()), DateUtils.format(c.getExpireDate()),
-                        c.getPerformanceAbnormal(), DateUtils.format(c.getCreatedAt())))
+                        c.getPerformanceAbnormal(), DateUtils.format(c.getCreatedAt()), DateUtils.format(c.getUpdatedAt())))
                 .toList();
     }
 

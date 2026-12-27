@@ -42,6 +42,11 @@ public class AuthService {
     @org.springframework.transaction.annotation.Transactional(noRollbackFor = BizException.class)
     public TokenResponse login(LoginRequest request) {
         SysUser user = userMapper.selectOne(new QueryWrapper<SysUser>().eq("username", request.username()).last("FOR UPDATE"));
+        if (user == null && request.username().contains("@")) {
+            var matches = userMapper.selectList(new QueryWrapper<SysUser>()
+                    .eq("email", request.username()).last("LIMIT 2 FOR UPDATE"));
+            if (matches.size() == 1) user = matches.get(0);
+        }
         if (user == null) {
             auditService.recordAs(null, Consts.AUDIT_LOGIN_FAIL, "user", null, "账号不存在：" + request.username());
             throw BizException.unauthorized("用户名或密码错误");

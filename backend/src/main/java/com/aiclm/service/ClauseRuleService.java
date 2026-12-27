@@ -90,7 +90,7 @@ public class ClauseRuleService {
         if (rule.getClauseType() == null || rule.getClauseType().isBlank()) {
             throw BizException.badRequest("适用条款类型不能为空");
         }
-        if (!RISK_LEVELS.contains(rule.getRiskLevel())) {
+        if (rule.getRiskLevel() == null || !RISK_LEVELS.contains(rule.getRiskLevel())) {
             throw BizException.badRequest("风险等级必须为 HIGH、MEDIUM 或 LOW");
         }
         if (rule.getRiskDesc() == null || rule.getRiskDesc().isBlank()) {

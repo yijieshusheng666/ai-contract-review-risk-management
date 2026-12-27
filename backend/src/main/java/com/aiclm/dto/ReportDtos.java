@@ -23,9 +23,14 @@ public final class ReportDtos {
     public record RiskDistribution(String riskLevel, long count) {
     }
 
+    public record Department(String name, long count, BigDecimal amount, long highCount, Double reviewHours) {
+    }
+
     public record ReportSummary(int year, long totalContracts, BigDecimal totalAmount, long abnormalContracts,
                                 List<MonthlyAmount> monthlySignAmount, List<TypeDistribution> typeDistribution,
                                 List<PartyConcentration> partyConcentration,
-                                List<RiskDistribution> riskLevelDistribution) {
+                                List<RiskDistribution> riskLevelDistribution, List<Department> departments,
+                                Double reviewHours, long highDetected, long highResolved,
+                                long dueNodes, long onTimeNodes) {
     }
 }

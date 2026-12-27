@@ -14,6 +14,7 @@ import com.aiclm.dto.PerformanceDtos.AttachmentVO;
 import com.aiclm.dto.PerformanceDtos.ChangeRequest;
 import com.aiclm.dto.PerformanceDtos.ChangeVO;
 import com.aiclm.dto.PerformanceDtos.ContentUpdateRequest;
+import com.aiclm.dto.PerformanceDtos.LedgerQuery;
 import com.aiclm.dto.PerformanceDtos.NodeVO;
 import com.aiclm.dto.PerformanceDtos.SealRequest;
 import com.aiclm.dto.PerformanceDtos.SignCallbackRequest;
@@ -31,6 +32,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -45,6 +47,7 @@ import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 合同管理：起草、提交预审、审批、用印签署、履约、归档、变更与检索导出
@@ -206,9 +209,26 @@ public class ContractController {
             @RequestParam(required = false) String signDateTo,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String riskLevel) {
         return ApiResponse.ok(contractService.list(new ContractQuery(page, size, contractNo, partyName, amountMin,
-                amountMax, signDateFrom, signDateTo, type, status, riskLevel)));
+                amountMax, signDateFrom, signDateTo, type, status, riskLevel, keyword)));
+    }
+
+    @PreAuthorize("hasAuthority('contract:read')")
+    @GetMapping("/counts")
+    public ApiResponse<Map<String, Long>> counts(@ModelAttribute ContractQuery query) {
+        return ApiResponse.ok(contractService.counts(query));
+    }
+
+    @PreAuthorize("hasAuthority('export:write') and hasAuthority('performance:read')")
+    @GetMapping("/ledger-export")
+    public ResponseEntity<byte[]> exportLedger(@RequestHeader("X-Operation-Password") String password,
+            @ModelAttribute LedgerQuery query) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=ledger.csv")
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body(contractService.exportLedger(query, password));
     }
 
     /** 导出：需在请求头携带操作密码 */
@@ -224,9 +244,10 @@ public class ContractController {
             @RequestParam(required = false) String signDateTo,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String riskLevel) {
         byte[] csv = contractService.exportCsv(new ContractQuery(1, 1000, contractNo, partyName, amountMin, amountMax,
-                signDateFrom, signDateTo, type, status, riskLevel), operationPassword);
+                signDateFrom, signDateTo, type, status, riskLevel, keyword), operationPassword);
         String fileName = URLEncoder.encode("合同列表.csv", StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fileName)

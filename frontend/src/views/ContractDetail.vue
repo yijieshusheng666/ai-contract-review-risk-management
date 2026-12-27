@@ -4,6 +4,31 @@
     <div v-if="loading" class="empty">加载中…</div>
 
     <template v-else-if="detail">
+      <Teleport to="#page-heading">
+        <div class="inline muted"><router-link to="/contracts">合同列表</router-link> / {{ contract.contractNo }}</div>
+        <div class="inline">
+          <h1 class="topbar-title cut" :title="contract.title">{{ contract.title }}</h1>
+          <span class="pill status">{{ labelOf(CONTRACT_STATUS,contract.status) }}</span>
+          <span class="pill" :class="contract.riskLevel">{{ riskText(contract.riskLevel) }}</span>
+        </div>
+      </Teleport>
+      <Teleport to="#page-actions">
+        <button v-if="review?.status==='SUCCESS'" class="btn" @click="downloadReport"><span class="icon" v-html="ICONS.download"></span>导出审查报告</button>
+        <button v-if="desk && mayPass" class="btn btn-primary" :disabled="busy || detail.pendingRiskCount>0 || (needsDirector && !riskAcceptNote.trim())"
+          @click="reviewPass"><span class="icon" v-html="ICONS.check"></span>提交审批</button>
+        <button v-else-if="review?.status==='SUCCESS' && !desk" class="btn btn-primary" @click="desk=true">审查视图</button>
+        <button v-else-if="desk" class="btn btn-primary" @click="showDetails">{{ contract.status==='APPROVING' ? '审批流转' : '业务办理' }}</button>
+      </Teleport>
+      <ReviewDesk v-if="desk && review?.status==='SUCCESS'" :detail="detail" :review="review" :attachments="attachments"
+        :can-review="can('RISK_REVIEW')" :upload="canUploadAttachment" :busy="busy" @decide="openRiskModal"
+        @details="showDetails" @uploaded="loadAttachments">
+        <div v-if="can('REVIEW_PASS') && needsDirector" class="notice-box">
+          高风险项需修改正文并重新预审，或由法务主管填写风险接受说明。采纳建议不会直接改写正文。
+          <textarea v-if="mayPass" class="textarea" v-model.trim="riskAcceptNote" aria-label="风险接受说明" placeholder="请填写风险接受说明"></textarea>
+        </div>
+        <button v-if="can('LEGAL_EDIT')" class="btn" @click="desk=false;tab='basic';startLegalEdit()">编辑合同正文</button>
+      </ReviewDesk>
+      <template v-else>
       <!-- 头部信息 -->
       <div class="panel">
         <div class="panel-head">
@@ -404,7 +429,7 @@
                     <div v-if="item.rejectReason" class="form-label" style="margin-top: 6px">驳回理由</div>
                     <div v-if="item.rejectReason">{{ item.rejectReason }}</div>
                   </template>
-                  <div v-if="can('RISK_REVIEW')" class="row" style="margin-top: 10px">
+                  <div v-if="can('RISK_REVIEW') && !item.reviewResult" class="row" style="margin-top: 10px">
                     <button class="btn btn-sm" :disabled="busy" @click="openRiskModal(item, 'ACCEPTED')">
                       采纳
                     </button>
@@ -893,6 +918,7 @@
           </div>
         </div>
       </div>
+      </template>
     </template>
 
     <!-- 风险项复核弹窗 -->
@@ -1144,6 +1170,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { ICONS } from '../icons'
+import { riskText } from '../constants'
+import ReviewDesk from '../components/ReviewDesk.vue'
 import Modal from '../components/Modal.vue'
 import ContractForm from '../components/ContractForm.vue'
 import AttachmentPanel from '../components/AttachmentPanel.vue'
@@ -1191,7 +1220,14 @@ const attachments = ref([])
 const loading = ref(true)
 const loadError = ref('')
 const busy = ref(false)
-const tab = ref(['approval', 'review'].includes(route.query.tab) ? route.query.tab : 'basic')
+const tab = ref(['approval', 'review', 'performance','change','seal','archive'].includes(route.query.tab) ? route.query.tab : 'basic')
+const desk = ref(false)
+let firstLoad = true
+const mayPass = computed(() => can('REVIEW_PASS') && (!needsDirector.value || session.user.roles.includes('LEGAL_DIRECTOR')))
+function showDetails() {
+  desk.value = false
+  tab.value = ({APPROVING:'approval',SIGNING:'seal',PERFORMING:'performance',ARCHIVED:'archive'})[contract.value.status] || 'basic'
+}
 
 /** 示范文本比对状态：首次打开页签读取已保存结果，不自动重算 */
 const baseline = ref(null)
@@ -1303,6 +1339,11 @@ async function load(background = false) {
     return
   }
   await Promise.all([loadReview(), loadApproval(), loadNodes(), loadChanges(), loadAttachments()])
+  if (firstLoad && (!route.query.tab || route.query.tab==='review')) {
+    desk.value = review.value?.status==='SUCCESS'
+  }
+  if (review.value?.status==='SUCCESS') firstLoad = false
+  else desk.value = false
   loading.value = false
   if (!disposed && ['PENDING', 'RUNNING'].includes(detail.value.latestReviewStatus)) {
     timer = setTimeout(() => load(true), 2500)
@@ -1512,6 +1553,7 @@ async function reviewPass() {
   )
   if (ok) {
     riskAcceptNote.value = ''
+    showDetails()
   }
 }
 

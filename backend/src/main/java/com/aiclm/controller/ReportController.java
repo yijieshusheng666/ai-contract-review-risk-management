@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
+
 /**
  * 统计报表
  */
@@ -22,7 +24,9 @@ public class ReportController {
 
     @PreAuthorize("hasAuthority('report:read')")
     @GetMapping("/summary")
-    public ApiResponse<ReportSummary> summary(@RequestParam(required = false) Integer year) {
-        return ApiResponse.ok(reportService.summary(year));
+    public ApiResponse<ReportSummary> summary(@RequestParam(required = false) Integer year,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to) {
+        return ApiResponse.ok(reportService.summary(year, from, to));
     }
 }

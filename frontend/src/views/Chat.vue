@@ -1,304 +1,306 @@
 <template>
-  <div class="chat-layout">
-    <!-- 左侧：会话列表 -->
-    <aside class="chat-side">
-      <div class="chat-side-head">
-        <span class="chat-side-title">分析会话</span>
-        <button class="btn btn-primary btn-sm" :disabled="creating" @click="createSession">
-          {{ creating ? '创建中…' : '+ 新会话' }}
+  <div
+    class="stack analyzer"
+    :class="{ dragging }"
+    @dragover.prevent="onDragOver"
+    @dragleave.self="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <Teleport to="#page-actions">
+      <router-link class="engine" to="/model-settings">分析方式　企业规则库</router-link>
+      <button v-if="writable" class="btn btn-primary" :disabled="uploading" @click="pickFile">
+        <span class="icon" v-html="ICONS.upload"></span>{{ uploading ? '解析中…' : '上传合同' }}
+      </button>
+    </Teleport>
+    <input ref="fileInput" hidden type="file" :accept="ACCEPT" @change="onFileChange" />
+    <div class="sheet toolbar docbar">
+      <div class="inline">
+        <span class="icon" v-html="ICONS.contracts"></span>
+        <b class="cut" :title="filename">{{ filename }}</b>
+        <span class="muted" v-if="analysis"
+          >{{ analysis.clauseCount }} 条 · {{ analysis.charCount }} 字 · 已完成解析</span
+        >
+        <span v-else-if="attachment" class="muted"
+          >{{ attachment.extractStatusLabel }} · {{ formatBytes(attachment.fileSize) }}</span
+        >
+      </div>
+      <div class="inline">
+        <button class="btn" @click="drawer = true" :disabled="uploading || sending">切换文档</button>
+        <button class="btn" v-if="analysis" @click="revision = true">生成修订清单</button>
+      </div>
+    </div>
+    <div class="sheet dropzone" v-if="uploading || loadingSessions || (!currentId && !sessions.length)">
+      <span class="icon" v-html="ICONS.contracts"></span>
+      <h2>{{ uploading ? '正在提取合同条款…' : loadingSessions ? '正在加载文档…' : '将合同拖到这里' }}</h2>
+      <template v-if="!uploading && !loadingSessions">
+        <p class="muted">支持 PDF、Word、TXT 和 Markdown，单个文件不超过 50 MB。</p>
+        <button v-if="writable" class="btn btn-primary" @click="pickFile">选择文件</button>
+      </template>
+    </div>
+    <div v-else class="analysis-grid">
+      <section class="sheet padded risk-table">
+        <div class="inline">
+          <h2>风险识别清单</h2>
+          <span class="count">{{ risks.length }} 项风险</span>
+        </div>
+        <div class="inline chips">
+          <button
+            v-for="l in levels"
+            :key="l.value"
+            :class="[l.value, 'pill', { active: l.value === level }]"
+            @click="level = l.value"
+          >
+            {{ l.label }}　{{ l.n }}
+          </button>
+        </div>
+        <div v-if="!analysis" class="empty">
+          <p>{{ attachment?.extractNote || '上传合同后可查看结构化风险清单' }}</p>
+          <button v-if="writable" class="btn" @click="pickFile">选择文件</button>
+        </div>
+        <div v-else-if="!risks.length" class="empty">{{ analysis.conclusion }}</div>
+        <div v-else class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>条款位置</th>
+                <th>风险类型</th>
+                <th>风险等级</th>
+                <th>法律依据</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in visible" :key="r.index" :class="{ focus: selected === r.index }">
+                <td>{{ r.clauseNo || '全文' }}</td>
+                <td :title="r.ruleName">
+                  <button class="text-btn" @click="choose(r)">{{ r.ruleName }}</button>
+                </td>
+                <td>
+                  <span class="pill" :class="r.riskLevel">{{ riskText(r.riskLevel) }}</span>
+                </td>
+                <td :title="r.legalBasis">{{ r.legalBasis || '—' }}</td>
+                <td>
+                  <button
+                    class="text-btn"
+                    @click="() => { choose(r); preview = true }"
+                  >
+                    定位原文
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <details v-if="analysis">
+          <summary>分析结论与提取要素</summary>
+          <p>{{ analysis.conclusion }}</p>
+          <p v-for="(item, i) in analysis.elements" :key="i">
+            {{ item.clauseNo }} · {{ item.elementType }}　{{ item.elementValue }}
+          </p>
+          <p v-for="note in analysis.notices" :key="note" class="muted">{{ note }}</p>
+        </details>
+      </section>
+      <section class="sheet discussion">
+        <header>
+          <h2>条文追问与核查</h2>
+          <span class="muted">当前针对 · {{ selectedRisk?.clauseNo || '全文' }}</span>
+        </header>
+        <div ref="scrollBox" class="thread">
+          <div v-for="m in thread" :key="m.id" class="bubble">
+            <small>{{ m.role === 'USER' ? '用户提问' : '审查分析' }} · {{ shortTime(m.createdAt) }}</small>
+            <div>{{ m.content }}</div>
+          </div>
+          <div v-if="selectedRisk" class="bubble finding">
+            <small>审查分析 · 规则库匹配结果</small>
+            <div class="inline">
+              <span>{{ selectedRisk.clauseNo }}</span>
+              <span v-if="selectedRisk.legalBasis">{{ selectedRisk.legalBasis }}</span>
+            </div>
+            <p>原文约定　{{ selectedRisk.clauseText || '未找到对应条款' }}</p>
+            <b>风险说明</b>
+            <p>{{ selectedRisk.riskDesc }}</p>
+            <b>修订建议</b>
+            <p>{{ selectedRisk.suggestion }}</p>
+            <a
+              v-if="/^https?:\/\//i.test(selectedRisk.basisUrl)"
+              :href="selectedRisk.basisUrl"
+              target="_blank"
+              rel="noopener"
+              >查看依据 ↗</a
+            >
+          </div>
+          <div v-else class="muted">
+            {{
+              unmatched
+                ? '当前文档的风险清单中未找到相关条款，请改用条款号或风险关键词。'
+                : analysis?.conclusion || '暂未生成条款分析。'
+            }}
+          </div>
+        </div>
+        <form v-if="writable" @submit.prevent="sendText">
+          <div class="search-field">
+            <input
+              aria-label="条文追问"
+              placeholder="输入条款号或风险关键词，例如：违约金"
+              v-model="draft"
+              :disabled="!currentId || sending"
+            />
+            <button
+              class="icon text-btn"
+              aria-label="发送"
+              :disabled="!draft.trim() || sending || !currentId"
+              v-html="ICONS.send"
+            ></button>
+          </div>
+        </form>
+      </section>
+    </div>
+    <Modal :visible="drawer" title="切换文档" width="560px" @close="drawer = false">
+      <div v-for="s in sessions" :key="s.id" class="doc-row">
+        <button class="text-btn" @click="changeSession(s.id)">
+          {{ s.title }}<br /><small class="muted">{{ shortTime(s.updatedAt) }}</small>
+        </button>
+        <button v-if="writable" class="text-btn hot" @click="removeSession(s)">删除</button>
+      </div>
+      <div v-if="!sessions.length" class="empty">暂无分析会话</div>
+      <div v-if="documents.length > 1">
+        <h3>本会话中的上传记录</h3>
+        <button
+          class="doc-row text-btn"
+          v-for="d in documents"
+          :key="d.id"
+          @click="() => { docId = d.id; drawer = false }"
+        >
+          {{ d.attachment.fileName }}　{{ shortTime(d.createdAt) }}
         </button>
       </div>
-
-      <div class="chat-session-list">
-        <div v-if="loadingSessions" class="chat-side-empty">加载中…</div>
-        <div v-else-if="!sessions.length" class="chat-side-empty">
-          还没有会话<br />上传一份合同开始分析
-        </div>
-        <div
-          v-for="item in sessions"
-          :key="item.id"
-          class="chat-session"
-          :class="{ active: currentId === item.id }"
-          @click="openSession(item.id)"
+      <template #footer>
+        <button
+          class="btn"
+          @click="() => { loadSessions(); reloadCurrent() }"
         >
-          <div class="chat-session-title">{{ item.title }}</div>
-          <div class="chat-session-meta">
-            <span>{{ item.messageCount }} 条</span>
-            <span>{{ shortTime(item.updatedAt) }}</span>
-          </div>
-          <div v-if="item.lastMessage" class="chat-session-last">{{ item.lastMessage }}</div>
-          <button class="chat-session-del" title="删除会话" @click.stop="removeSession(item)">×</button>
-        </div>
-      </div>
-
-      <div class="chat-side-foot">
-        <div class="chat-foot-tip">
-          会话仅自己可见，分析结果不写入正式合同数据。<br />
-          需要正式审查报告请走合同登记 → 提交预审。
-        </div>
-      </div>
-    </aside>
-
-    <!-- 右侧：消息流 -->
-    <section class="chat-main">
-      <header class="chat-head">
-        <div>
-          <div class="chat-head-title">{{ current ? current.session.title : '合同智能分析' }}</div>
-          <div class="chat-head-sub">
-            <template v-if="current">
-              共 {{ current.messages.length }} 条消息 ·
-              创建于 {{ current.session.createdAt || '-' }}
-            </template>
-            <template v-else>
-              上传 PDF / Word / 文本，就地跑规则库并给出风险清单
-            </template>
-          </div>
-        </div>
-        <div class="row">
-          <button class="btn btn-sm" :disabled="!currentId" @click="reloadCurrent">刷新</button>
-        </div>
-      </header>
-
-      <div
-        ref="scrollBox"
-        class="chat-body"
-        :class="{ dragging }"
-        @dragover.prevent="onDragOver"
-        @dragleave.prevent="onDragLeave"
-        @drop.prevent="onDrop"
-      >
-        <!-- 空态：大号拖拽区 -->
-        <div v-if="!currentId" class="chat-empty">
-          <div class="chat-empty-icon">📄</div>
-          <div class="chat-empty-title">把合同拖到这里，或点击选择文件</div>
-          <div class="chat-empty-desc">
-            支持 PDF、DOCX、DOC、TXT、MD 及常见图片格式，单份不超过 50MB。
-          </div>
-          <button class="btn btn-primary" :disabled="uploading" @click="pickFile">
-            {{ uploading ? '解析中…' : '选择合同文件' }}
-          </button>
-          <div class="chat-empty-note">
-            图片与扫描件需要 OCR 服务；未配置时会明确提示无法识别文字，不会给出空结果。
-          </div>
-        </div>
-
-        <template v-else>
-          <div v-if="!current || !current.messages.length" class="chat-empty">
-            <div class="chat-empty-icon">📎</div>
-            <div class="chat-empty-title">这个会话还没有内容</div>
-            <div class="chat-empty-desc">上传一份合同，或直接在下方输入问题。</div>
-          </div>
-
-          <div v-for="msg in messages" :key="msg.id" class="chat-msg" :class="'role-' + msg.role.toLowerCase()">
-            <div class="chat-avatar">{{ msg.role === 'USER' ? '我' : 'AI' }}</div>
-            <div class="chat-bubble-wrap">
-              <!-- 用户文本 / 上传提示 -->
-              <div v-if="msg.msgType === 'TEXT'" class="chat-bubble">
-                <div class="chat-text">{{ msg.content }}</div>
-                <div v-if="msg.attachment" class="chat-attach">
-                  <span class="chat-attach-name">{{ msg.attachment.fileName }}</span>
-                  <span class="tag" :class="statusClass(msg.attachment.extractStatus)">
-                    {{ msg.attachment.extractStatusLabel }}
-                  </span>
-                  <span class="muted">
-                    {{ formatSize(msg.attachment.fileSize) }}
-                    <template v-if="msg.attachment.charCount">
-                      · 抽取 {{ msg.attachment.charCount }} 字
-                    </template>
-                  </span>
-                </div>
-              </div>
-
-              <!-- 分析结果 -->
-              <div v-else-if="msg.msgType === 'ANALYSIS'" class="chat-bubble chat-bubble-analysis">
-                <AnalysisCard :data="parseAnalysis(msg.content)" />
-              </div>
-
-              <!-- 解析失败 / 系统提示 -->
-              <div v-else-if="msg.msgType === 'ERROR'" class="chat-bubble chat-bubble-error">
-                <div class="chat-error-title">未能完成分析</div>
-                <div class="chat-text">{{ msg.content }}</div>
-                <div class="chat-error-tip">
-                  可尝试：另存为可复制文本的 PDF、或转为 DOCX 后重新上传。
-                </div>
-              </div>
-
-              <div v-else class="chat-bubble chat-bubble-notice">
-                <div class="chat-text">{{ msg.content }}</div>
-              </div>
-
-              <div class="chat-time">{{ shortTime(msg.createdAt) }}</div>
-            </div>
-          </div>
-
-          <div v-if="uploading" class="chat-msg role-assistant">
-            <div class="chat-avatar">AI</div>
-            <div class="chat-bubble-wrap">
-              <div class="chat-bubble chat-bubble-pending">
-                <span class="chat-dot"></span><span class="chat-dot"></span><span class="chat-dot"></span>
-                正在解析并比对规则库…
-              </div>
-            </div>
-          </div>
-        </template>
-      </div>
-
-      <!-- 底部输入区 -->
-      <footer class="chat-foot" :class="{ 'is-empty': !currentId }">
-        <div class="chat-composer">
-          <textarea
-            v-model="draft"
-            class="chat-input"
-            :disabled="!currentId || sending"
-            :placeholder="currentId ? '输入问题，例如：这份合同违约金比例是否过高？' : '先新建或选择一个会话'"
-            rows="2"
-            @keydown.ctrl.enter.prevent="sendText"
-            @keydown.meta.enter.prevent="sendText"
-          ></textarea>
-        </div>
-        <div class="chat-foot-bar">
-          <span class="chat-foot-note">
-            Ctrl / ⌘ + Enter 发送 · 拖拽文件到上方区域可直接上传
-          </span>
-          <div class="chat-actions">
-            <button class="btn btn-sm" :disabled="!currentId || uploading" @click="pickFile">
-              上传合同
-            </button>
-            <button
-              class="btn btn-primary btn-sm"
-              :disabled="!currentId || !draft.trim() || sending"
-              @click="sendText"
-            >
-              {{ sending ? '发送中…' : '发送' }}
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      <input ref="fileInput" type="file" class="chat-file-input" :accept="ACCEPT" @change="onFileChange" />
-    </section>
+          刷新
+        </button>
+        <button
+          v-if="writable"
+          class="btn btn-primary"
+          :disabled="creating"
+          @click="() => { createSession(); drawer = false }"
+        >
+          新建会话
+        </button>
+      </template>
+    </Modal>
+    <Modal :visible="revision" title="修订清单" @close="revision = false">
+      <div class="excerpt">{{ checklist }}</div>
+      <template #footer><button class="btn btn-primary" @click="saveList">下载清单</button></template>
+    </Modal>
+    <Modal :visible="preview" :title="filename" @close="preview = false">
+      <h3>{{ selectedRisk?.clauseNo }} · {{ selectedRisk?.ruleName }}</h3>
+      <p class="excerpt">{{ selectedRisk?.clauseText || '缺失类风险没有可定位的条款原文。' }}</p>
+      <details v-if="attachment?.preview">
+        <summary>文件开头摘录</summary>
+        {{ attachment.preview }}
+      </details>
+    </Modal>
   </div>
 </template>
-
 <script setup>
-import { computed, defineComponent, h, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, ApiError } from '../api'
 import { toast } from '../ui'
+import { hasPerm } from '../session'
+import { ICONS } from '../icons'
+import { formatBytes, RISK_LEVELS, riskText } from '../constants'
+import Modal from '../components/Modal.vue'
 
 const ACCEPT = '.pdf,.docx,.doc,.txt,.md,.markdown,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff'
-
-/* ---------- 分析结果卡片 ---------- */
-
-const AnalysisCard = defineComponent({
-  props: { data: { type: Object, default: null } },
-  setup(props) {
-    return () => {
-      const d = props.data
-      if (!d) {
-        return h('div', { class: 'chat-text' }, '分析结果格式异常')
-      }
-      const levelClass = (level) =>
-        level === 'HIGH' ? 'tag-danger' : level === 'MEDIUM' ? 'tag-warn' : 'tag-muted'
-      const children = [
-        h('div', { class: 'chat-analysis-head' }, [
-          h('span', { class: 'chat-analysis-title' }, d.fileName),
-          h(
-            'span',
-            {
-              class: 'tag',
-              style: { marginLeft: '8px' }
-            },
-            '规则分析'
-          )
-        ]),
-        h('div', { class: 'chat-analysis-stats' }, [
-          statItem('条款', d.clauseCount),
-          statItem('风险', d.total, d.total > 0 ? 'is-danger' : ''),
-          statItem('高', d.highCount, d.highCount > 0 ? 'is-high' : ''),
-          statItem('中', d.mediumCount, d.mediumCount > 0 ? 'is-medium' : ''),
-          statItem('低', d.lowCount, d.lowCount > 0 ? 'is-low' : '')
-        ]),
-        h('div', { class: 'chat-analysis-conclusion' }, d.conclusion)
-      ]
-
-      if (d.risks && d.risks.length) {
-        children.push(
-          h(
-            'div',
-            { class: 'chat-risk-list' },
-            d.risks.map((risk) =>
-              h('div', { class: 'chat-risk' }, [
-                h('div', { class: 'chat-risk-head' }, [
-                  h('span', { class: 'tag ' + levelClass(risk.riskLevel) }, risk.riskLevelLabel),
-                  h('span', { class: 'chat-risk-clause' }, risk.clauseNo || '全文'),
-                  h('span', { class: 'chat-risk-name' }, risk.ruleName)
-                ]),
-                risk.riskDesc ? h('div', { class: 'chat-risk-desc' }, risk.riskDesc) : null,
-                risk.clauseText
-                  ? h('div', { class: 'chat-risk-quote' }, '「' + truncate(risk.clauseText, 180) + '」')
-                  : null,
-                risk.suggestion
-                  ? h('div', { class: 'chat-risk-suggest' }, [
-                      h('span', { class: 'chat-risk-label' }, '修改建议'),
-                      h('span', {}, risk.suggestion)
-                    ])
-                  : null,
-                risk.legalBasis
-                  ? h('div', { class: 'chat-risk-basis' }, [
-                      h('span', { class: 'chat-risk-label' }, '法律依据'),
-                      risk.basisUrl
-                        ? h(
-                            'a',
-                            { href: risk.basisUrl, target: '_blank', rel: 'noopener' },
-                            risk.legalBasis
-                          )
-                        : h('span', {}, risk.legalBasis)
-                    ])
-                  : null
-              ])
-            )
-          )
-        )
-      }
-
-      if (d.elements && d.elements.length) {
-        children.push(
-          h('div', { class: 'chat-elements' }, [
-            h('div', { class: 'chat-risk-label', style: { marginBottom: '4px' } }, '关键要素'),
-            ...d.elements.map((el) =>
-              h('div', { class: 'chat-element' }, [
-                h('span', { class: 'muted' }, el.clauseNo + ' · ' + el.elementType + '：'),
-                h('span', {}, el.elementValue)
-              ])
-            )
-          ])
-        )
-      }
-
-      if (d.notices && d.notices.length) {
-        children.push(
-          h(
-            'div',
-            { class: 'chat-notices' },
-            d.notices.map((n) => h('div', { class: 'chat-notice-item' }, '· ' + n))
-          )
-        )
-      }
-
-      return h('div', {}, children)
-    }
-  }
+const writable = hasPerm('chat:write')
+const drawer = ref(false),
+  preview = ref(false),
+  revision = ref(false),
+  docId = ref(null)
+const selected = ref(0),
+  level = ref(''),
+  unmatched = ref(false)
+const documents = computed(() => messages.value.filter((m) => m.attachment))
+const doc = computed(() => documents.value.find((m) => m.id === docId.value) || documents.value.at(-1))
+const attachment = computed(() => doc.value?.attachment)
+const filename = computed(() => attachment.value?.fileName || current.value?.session.title || '未选择文档')
+const related = computed(() => {
+  const start = doc.value ? messages.value.indexOf(doc.value) + 1 : 0
+  const end = messages.value.findIndex((m, i) => i >= start && m.attachment)
+  return messages.value.slice(start, end < 0 ? undefined : end)
 })
-
-function statItem(label, value, extraClass) {
-  return h('div', { class: 'chat-stat ' + (extraClass || '') }, [
-    h('div', { class: 'chat-stat-value' }, String(value === undefined || value === null ? 0 : value)),
-    h('div', { class: 'chat-stat-label' }, label)
-  ])
+const analysis = computed(() => parseAnalysis(related.value.find((m) => m.msgType === 'ANALYSIS')?.content))
+const thread = computed(() => related.value.filter((m) => m.msgType !== 'ANALYSIS'))
+const risks = computed(() => (analysis.value?.risks || []).map((r, index) => ({ ...r, index })))
+const levels = computed(() => [
+  { value: '', label: '全部', n: risks.value.length },
+  ...RISK_LEVELS.map((l) => ({
+    value: l.value,
+    label: l.label + '风险',
+    n: risks.value.filter((r) => r.riskLevel === l.value).length
+  })).filter((l) => l.n)
+])
+const visible = computed(() => risks.value.filter((r) => !level.value || r.riskLevel === level.value))
+const selectedRisk = computed(() => risks.value[selected.value])
+const checklist = computed(() =>
+  [
+    filename.value,
+    ...risks.value.map(
+      (r, i) =>
+        i +
+        1 +
+        '. ' +
+        r.clauseNo +
+        ' · ' +
+        r.ruleName +
+        '（' +
+        riskText(r.riskLevel) +
+        '）\n' +
+        r.riskDesc +
+        '\n修订建议　' +
+        r.suggestion +
+        '\n' +
+        (r.legalBasis || '')
+    ),
+    ...(analysis.value?.notices || [])
+  ].join('\n\n')
+)
+function saveList() {
+  const url = URL.createObjectURL(new Blob([checklist.value], { type: 'text/plain;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename.value + '-修订清单.txt'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-
-/* ---------- 状态 ---------- */
-
+function choose(r) {
+  unmatched.value = false
+  selected.value = r.index
+  scrollToBottom()
+}
+function matchQuestion(text) {
+  const words = text.replace(/\s/g, '').match(/.{2}/gu) || []
+  const terms = [...words, ...(text.slice(1).match(/.{2}/gu) || [])]
+  const ranked = risks.value
+    .map((r) => {
+      const source = [r.ruleName, r.clauseText, r.riskDesc, r.legalBasis].join(' ')
+      const exact = r.clauseNo && text.includes(r.clauseNo) ? 1000 : 0
+      return { r, score: exact + terms.filter((w) => source.includes(w)).length }
+    })
+    .sort((a, b) => b.score - a.score)
+  selected.value = ranked[0]?.score ? ranked[0].r.index : -1
+  unmatched.value = selected.value === -1
+  level.value = ''
+}
+async function changeSession(id) {
+  drawer.value = false
+  docId.value = null
+  draft.value = ''
+  await openSession(id)
+}
 const sessions = ref([])
 const current = ref(null)
 const currentId = computed(() => (current.value ? current.value.session.id : null))
@@ -370,6 +372,7 @@ async function removeSession(item) {
     await api.chat.deleteSession(item.id)
     if (currentId.value === item.id) {
       current.value = null
+      draft.value = ''
     }
     await loadSessions()
     toast('会话已删除', 'success')
@@ -382,14 +385,22 @@ async function removeSession(item) {
 
 async function sendText() {
   const content = draft.value.trim()
+  if (doc.value && doc.value !== documents.value.at(-1)) {
+    toast('旧文档仅可查看，请切换到本会话的最新文档后提问', 'error')
+    return
+  }
   if (!content || !currentId.value || sending.value) {
     return
   }
   sending.value = true
   try {
-    await api.chat.sendText(currentId.value, content)
+    const prefix = selectedRisk.value?.clauseNo === '全文' ? '' : selectedRisk.value?.clauseNo
+    const question = prefix && !content.includes('第') ? prefix + ' · ' + content : content
+    await api.chat.sendText(currentId.value, question)
     draft.value = ''
     await openSession(currentId.value)
+    matchQuestion(question)
+    await scrollToBottom()
     await loadSessions()
   } catch (e) {
     toast(errorMessage(e), 'error')
@@ -399,7 +410,7 @@ async function sendText() {
 }
 
 function pickFile() {
-  if (uploading.value) {
+  if (!writable || uploading.value) {
     return
   }
   if (fileInput.value) {
@@ -438,7 +449,7 @@ function onDrop(event) {
  * 这样用户打开页面就能直接拖文件，不需要先点新建
  */
 async function upload(file) {
-  if (uploading.value) {
+  if (!writable || uploading.value) {
     return
   }
   if (file.size > 50 * 1024 * 1024) {
@@ -453,7 +464,8 @@ async function upload(file) {
     current.value = detail
     await loadSessions()
     await scrollToBottom()
-    const hasError = detail.messages.some((m) => m.msgType === 'ERROR')
+    docId.value = null
+    const hasError = detail.messages.at(-1)?.msgType === 'ERROR'
     if (hasError) {
       toast('文件已保存，但未能解析出文本', 'error')
     } else {
@@ -487,26 +499,6 @@ function parseAnalysis(content) {
   }
 }
 
-function statusClass(status) {
-  if (status === 'SUCCESS') {
-    return 'tag-strong'
-  }
-  if (status === 'FAILED' || status === 'UNSUPPORTED') {
-    return 'tag-danger'
-  }
-  return 'tag-muted'
-}
-
-function formatSize(bytes) {
-  if (!bytes) {
-    return '0 KB'
-  }
-  if (bytes < 1024 * 1024) {
-    return (bytes / 1024).toFixed(1) + ' KB'
-  }
-  return (bytes / 1024 / 1024).toFixed(2) + ' MB'
-}
-
 function shortTime(value) {
   if (!value) {
     return ''
@@ -518,13 +510,6 @@ function shortTime(value) {
     return match[1] + '-' + match[2] + ' ' + match[3] + ':' + match[4]
   }
   return text
-}
-
-function truncate(text, max) {
-  if (!text) {
-    return ''
-  }
-  return text.length > max ? text.slice(0, max) + '…' : text
 }
 
 function errorMessage(e) {
@@ -540,588 +525,218 @@ onMounted(async () => {
     await openSession(sessions.value[0].id)
   }
 })
+
+watch(
+  () => doc.value?.id,
+  () => {
+    level.value = ''
+    selected.value = 0
+    unmatched.value = false
+    const last = thread.value.at(-1)
+    if (last?.role === 'USER') matchQuestion(last.content)
+  }
+)
+watch(level, () => {
+  if (level.value && visible.value.length) choose(visible.value[0])
+})
 </script>
-
 <style scoped>
-.chat-layout {
-  display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
-  gap: 16px;
-  /* 顶栏 52 + 内容区上下 padding 20/28 = 100 */
-  height: calc(100vh - 100px);
-  min-height: 520px;
+.engine {
+  font-size: 11px;
+  border: 1px solid var(--line);
+  background: #f8f8f6;
+  padding: 2px 7px;
+  border-radius: 5px;
 }
-
-/* ---------- 左侧会话列表 ---------- */
-.chat-side {
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
+.analyzer {
+  min-height: calc(100dvh - var(--head) - 2 * var(--inset));
 }
-
-.chat-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 14px 12px;
-  border-bottom: 1px solid var(--border);
+.dragging {
+  outline: 2px dashed #777;
+  outline-offset: 4px;
 }
-
-.chat-side-title {
-  font-weight: 600;
-  color: var(--navy);
+.docbar {
+  min-height: 62px;
+  padding: 12px 17px;
 }
-
-.chat-session-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px;
-}
-
-.chat-side-empty {
-  padding: 32px 12px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.8;
-}
-
-.chat-session {
-  position: relative;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: background 0.15s;
-  margin-bottom: 4px;
-}
-
-.chat-session:hover {
-  background: var(--fill);
-}
-
-.chat-session.active {
-  background: var(--accent-soft);
-}
-
-.chat-session.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
-.chat-session-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding-right: 18px;
-}
-
-.chat-session-meta {
-  display: flex;
-  gap: 8px;
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.chat-session-last {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-session-del {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  line-height: 1;
-  font-size: 15px;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.chat-session:hover .chat-session-del {
-  opacity: 1;
-}
-
-.chat-session-del:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.chat-side-foot {
-  padding: 10px 14px 12px;
-  border-top: 1px solid var(--border);
-}
-
-.chat-foot-tip {
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--text-muted);
-}
-
-/* ---------- 右侧主区 ---------- */
-.chat-main {
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  min-width: 0;
-}
-
-.chat-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-}
-
-.chat-head-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--navy);
-}
-
-.chat-head-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.chat-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px;
-  background: linear-gradient(180deg, #fbfefd 0%, #ffffff 120px);
-  position: relative;
-}
-
-.chat-body.dragging {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  background: var(--accent-soft);
-}
-
-/* 空态 */
-.chat-empty {
-  height: 100%;
-  min-height: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 8px;
-  padding: 24px;
-}
-
-.chat-empty-icon {
-  font-size: 40px;
-  line-height: 1;
-  opacity: 0.85;
-}
-
-.chat-empty-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--navy);
-}
-
-.chat-empty-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  max-width: 420px;
-}
-
-.chat-empty-note {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-  max-width: 420px;
-  line-height: 1.7;
-}
-
-/* 消息 */
-.chat-msg {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 18px;
-  align-items: flex-start;
-}
-
-.chat-msg.role-user {
-  flex-direction: row-reverse;
-}
-
-.chat-avatar {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--fill-strong);
-  color: var(--accent-strong);
-}
-
-.chat-msg.role-user .chat-avatar {
-  background: var(--navy);
-  color: #fff;
-}
-
-.chat-bubble-wrap {
-  max-width: min(720px, 84%);
-  min-width: 0;
-}
-
-.chat-bubble {
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  background: var(--fill);
-  font-size: 13.5px;
-  line-height: 1.75;
-  word-break: break-word;
-}
-
-.chat-msg.role-user .chat-bubble {
-  background: var(--accent-soft);
-}
-
-.chat-bubble-analysis {
-  background: #fff;
-  border: 1px solid var(--border);
-  padding: 14px 16px;
-}
-
-.chat-bubble-error {
-  background: var(--danger-soft);
-  border: 1px solid #f7d4d5;
-}
-
-.chat-bubble-notice {
-  background: #fffdf3;
-  border: 1px solid #f5ecc9;
-}
-
-.chat-bubble-pending {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.chat-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: chat-blink 1.2s infinite ease-in-out;
-}
-
-.chat-dot:nth-child(2) {
-  animation-delay: 0.18s;
-}
-
-.chat-dot:nth-child(3) {
-  animation-delay: 0.36s;
-  margin-right: 4px;
-}
-
-@keyframes chat-blink {
-  0%,
-  80%,
-  100% {
-    opacity: 0.25;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
-}
-
-.chat-text {
-  white-space: pre-wrap;
-}
-
-.chat-time {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.chat-msg.role-user .chat-time {
-  text-align: right;
-}
-
-/* 附件条 */
-.chat-attach {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border-strong);
-  font-size: 12.5px;
-}
-
-.chat-attach-name {
-  font-weight: 500;
-}
-
-/* 分析卡片 */
-.chat-analysis-head {
-  display: flex;
-  align-items: center;
-  margin-bottom: 10px;
-}
-
-.chat-analysis-title {
-  font-weight: 600;
-  color: var(--navy);
+.docbar b {
   font-size: 14px;
-  word-break: break-all;
+  max-width: 42vw;
 }
-
-.chat-analysis-stats {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
+.docbar .icon {
+  width: 19px;
+  height: 19px;
 }
-
-.chat-stat {
-  flex: 1 1 60px;
-  min-width: 62px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: var(--fill);
-  text-align: center;
-}
-
-.chat-stat.is-danger {
-  background: var(--danger-soft);
-}
-
-.chat-stat.is-high {
-  background: #fdeeee;
-}
-
-.chat-stat.is-medium {
-  background: #fff7e8;
-}
-
-.chat-stat.is-low {
-  background: #eef5ff;
-}
-
-.chat-stat-value {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--navy);
-  line-height: 1.2;
-}
-
-.chat-stat-label {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.chat-analysis-conclusion {
-  padding: 9px 12px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  border-left: 3px solid var(--accent);
-  font-size: 13px;
-  color: var(--text);
-  margin-bottom: 12px;
-}
-
-.chat-risk-list {
+.dropzone {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.chat-risk {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: #fcfefe;
-}
-
-.chat-risk-head {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
+  justify-content: center;
+  min-height: 340px;
+  flex: 1;
+  text-align: center;
+  padding: 25px;
 }
-
-.chat-risk-clause {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--navy);
+.dropzone .icon {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 18px;
 }
-
-.chat-risk-name {
-  font-size: 13px;
-  color: var(--text);
+.analysis-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+  gap: var(--gap);
 }
-
-.chat-risk-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-bottom: 5px;
+.analysis-grid > .sheet {
+  height: max(410px, calc(100dvh - var(--head) - 2 * var(--inset) - 62px - var(--gap)));
 }
-
-.chat-risk-quote {
-  font-size: 12.5px;
-  color: var(--text-muted);
-  padding: 6px 10px;
-  background: var(--fill);
-  border-radius: 6px;
-  margin-bottom: 6px;
+.risk-table,
+.thread {
+  overflow: auto;
+  scrollbar-width: thin;
 }
-
-.chat-risk-label {
-  display: inline-block;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--accent-strong);
-  margin-right: 6px;
+.chips {
+  margin: 10px 0 14px;
+  gap: 7px;
 }
-
-.chat-risk-suggest,
-.chat-risk-basis {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  margin-top: 3px;
-}
-
-.chat-elements {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border-strong);
-}
-
-.chat-element {
-  font-size: 12.5px;
-  margin-bottom: 2px;
-}
-
-.chat-notices {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border-strong);
-}
-
-.chat-notice-item {
+.chips button {
+  border: 0;
+  border-radius: 18px;
+  padding: 3px 12px;
   font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.75;
 }
-
-.chat-error-title {
-  font-weight: 600;
-  color: var(--danger);
+.chips .active {
+  background: #313132;
+  color: white;
+}
+.data-table {
+  table-layout: fixed;
+  min-width: 430px;
+}
+.data-table :is(td, th) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 7px;
+}
+.data-table th:nth-child(1),
+.data-table th:nth-child(3),
+.data-table th:nth-child(5) {
+  width: 16%;
+}
+.data-table td button {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  vertical-align: middle;
+}
+.data-table td:nth-child(4) {
+  font-size: 11.5px;
+}
+.focus td {
+  background: #fbfbf9;
+}
+details {
+  margin-top: 20px;
+}
+summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.discussion {
+  display: flex;
+  flex-direction: column;
+}
+.discussion header {
+  padding: var(--gap) var(--gap) 15px;
+}
+.thread {
+  padding: 0 var(--gap);
+  flex: 1;
+}
+.bubble {
+  background: #f6f6f4;
+  font-size: 12.5px;
+  border-radius: 7px;
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bubble small {
+  display: block;
+  color: #636360;
   margin-bottom: 4px;
 }
-
-.chat-error-tip {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-secondary);
+.bubble p {
+  margin: 5px 0 11px;
 }
-
-/* ---------- 底部输入 ---------- */
-.chat-foot {
-  padding: 12px 18px 14px;
-  border-top: 1px solid var(--border);
+.bubble .inline {
+  gap: 6px;
 }
-
-.chat-composer {
+.bubble span {
+  border-radius: 4px;
+  padding: 1px 6px;
+  border: 1px solid #dadad6;
+  font-size: 11px;
+}
+.discussion form {
+  border-top: 1px solid var(--line);
+  padding: 14px;
+}
+.search-field {
+  width: 100%;
+  height: 36px;
+}
+.search-field .icon {
+  width: 17px;
+  height: 17px;
+  color: #333;
+}
+.doc-row {
+  width: 100%;
   display: flex;
-  gap: 10px;
-}
-
-.chat-input {
-  flex: 1;
-  resize: none;
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  font-family: inherit;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--text);
-  background: #fff;
-  outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.chat-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(22, 194, 161, 0.12);
-}
-
-.chat-input:disabled {
-  background: var(--fill);
-  color: var(--text-muted);
-}
-
-/* 底部工具条：提示语在左，按钮在右，避免按钮竖排挤压输入框 */
-.chat-foot-bar {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-}
-
-.chat-actions {
-  display: flex;
   gap: 8px;
-  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
 }
-
-.chat-foot-note {
-  font-size: 11.5px;
-  color: var(--text-muted);
+.doc-row button {
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-
-.chat-file-input {
-  display: none;
+.excerpt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1080px) {
+  .analysis-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .analysis-grid .risk-table {
+    height: auto;
+    max-height: 65vh;
+  }
+  .analysis-grid .discussion {
+    height: 510px;
+  }
+  .data-table {
+    min-width: 0;
+  }
+  .data-table :is(th, td) {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .data-table th:nth-child(1),
+  .data-table th:nth-child(3),
+  .data-table th:nth-child(5) {
+    width: 21%;
+  }
+  .data-table th:nth-child(4),
+  .data-table td:nth-child(4) {
+    display: none;
+  }
+  .docbar b {
+    max-width: 65vw;
+  }
 }
 </style>

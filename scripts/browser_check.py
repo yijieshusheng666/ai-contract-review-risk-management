@@ -17,7 +17,7 @@ def check(browser, width, username, routes):
     page.goto(base + "/login")
     page.fill("#username", username)
     page.fill("#password", "123456")
-    page.get_by_role("button", name="登录", exact=True).click()
+    page.get_by_role("button", name="登录系统", exact=True).click()
     page.wait_for_selector(".app-shell")
     for route in routes:
         page.goto(base + route)
@@ -59,6 +59,7 @@ def check(browser, width, username, routes):
     if username == "operator1" and width == 1366:
         page.goto(base + "/contracts?status=ARCHIVED")
         page.locator(".contract-table tbody a").first.click()
+        page.get_by_role("button", name="合同详情", exact=True).click()
         page.wait_for_selector(".tabs")
         expect(page.get_by_role("button", name="编辑草稿")).to_have_count(0)
         page.get_by_role("button", name="审批流转").click()

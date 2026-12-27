@@ -154,6 +154,7 @@ export const api = {
   },
 
   contracts: {
+    counts: (query) => request('GET', '/api/contracts/counts', { query }),
     parties: () => request('GET', '/api/contracts/parties'),
     list: (query) => request('GET', '/api/contracts', { query }),
     detail: (id) => request('GET', '/api/contracts/' + id),
@@ -218,6 +219,10 @@ export const api = {
   },
 
   performance: {
+    summary: (query) => request('GET', '/api/performance/summary', { query }),
+    exportCsv: (query, password) => download('/api/contracts/ledger-export', {
+      query, headers: { 'X-Operation-Password': password }, fallbackName: '履约台账.csv'
+    }),
     ledger: (query) => request('GET', '/api/performance/ledger', { query }),
     updateNode: (id, body) => request('PUT', '/api/performance/' + id, { body })
   },
@@ -228,7 +233,7 @@ export const api = {
   },
 
   reports: {
-    summary: (year) => request('GET', '/api/reports/summary', { query: { year } })
+    summary: (year, range = {}) => request('GET', '/api/reports/summary', { query: { year, ...range } })
   },
 
   notifications: {

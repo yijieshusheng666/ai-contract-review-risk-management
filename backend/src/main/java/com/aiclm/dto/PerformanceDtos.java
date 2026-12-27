@@ -29,7 +29,7 @@ public final class PerformanceDtos {
     }
 
     public record LedgerQuery(Integer page, Integer size, String status, Boolean overdueOnly, Boolean abnormalOnly,
-                              Long contractId) {
+                              Long contractId, String nodeType, String keyword, Integer dueIn) {
     }
 
     public record AlertVO(Long id, Long nodeId, Long contractId, String contractNo, String contractTitle,

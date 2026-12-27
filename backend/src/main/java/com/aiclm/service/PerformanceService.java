@@ -303,24 +303,51 @@ public class PerformanceService {
         }
     }
 
-    /** 履约台账：逾期与履约异常以显著标识呈现 */
-    public PageResult<NodeVO> ledger(LedgerQuery query) {
-        QueryWrapper<PerformanceNode> wrapper = new QueryWrapper<>();
-        if (query.contractId() != null) {
-            wrapper.eq("contract_id", query.contractId());
-        }
-        if (query.status() != null && !query.status().isBlank()) {
-            wrapper.eq("status", query.status());
-        }
-        if (Boolean.TRUE.equals(query.overdueOnly())) {
-            wrapper.lt("due_date", LocalDate.now()).eq("status", Consts.PERF_PENDING);
+    private QueryWrapper<PerformanceNode> ledgerScope(LedgerQuery query) {
+        var wrapper = new QueryWrapper<PerformanceNode>();
+        if (query.contractId() != null) wrapper.eq("contract_id", query.contractId());
+        if (query.nodeType() != null && !query.nodeType().isBlank()) wrapper.eq("node_type", query.nodeType());
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            String kw = "%" + query.keyword().trim() + "%";
+            wrapper.and(w -> w.like("node_name", query.keyword().trim())
+                    .or().apply("contract_id IN (SELECT id FROM contract WHERE contract_no LIKE {0} OR title LIKE {0})", kw)
+                    .or().apply("owner_id IN (SELECT id FROM sys_user WHERE real_name LIKE {0})", kw));
         }
         List<Long> scopedIds = scopedContractIds(Boolean.TRUE.equals(query.abnormalOnly()));
         if (scopedIds != null) {
-            if (scopedIds.isEmpty()) {
-                return new PageResult<>(0, List.of());
-            }
-            wrapper.in("contract_id", scopedIds);
+            if (scopedIds.isEmpty()) wrapper.apply("1=0");
+            else wrapper.in("contract_id", scopedIds);
+        }
+        return wrapper;
+    }
+
+    public Map<String, Object> summary(LedgerQuery query) {
+        // 共用列表的数据权限，汇总不受分页和选中的状态标签影响。
+        LocalDate today = LocalDate.now();
+        LocalDate first = today.withDayOfMonth(1);
+        String due = "status='PENDING' AND due_date ";
+        String month = " BETWEEN '" + first + "' AND '" + first.plusMonths(1).minusDays(1) + "'";
+        var fields = ledgerScope(query).select("COUNT(*) AS total",
+                "COUNT(IF(status='PENDING',1,NULL)) AS pending",
+                "COUNT(IF(status='FINISHED',1,NULL)) AS finished",
+                "COUNT(IF(" + due + "< '" + today + "',1,NULL)) AS overdue",
+                "COUNT(IF(" + due + "BETWEEN '" + today + "' AND '" + today.plusDays(7) + "',1,NULL)) AS soon",
+                "COUNT(IF(" + due + "BETWEEN '" + today + "' AND '" + today.plusDays(14) + "',1,NULL)) AS fortnight",
+                "COUNT(IF(" + due + month + ",1,NULL)) AS pendingMonth",
+                "COUNT(IF(status='FINISHED' AND DATE(finished_at)" + month + ",1,NULL)) AS doneMonth",
+                "COUNT(IF(status='FINISHED' AND due_date" + month + ",1,NULL)) AS completedPlan");
+        return nodeMapper.selectMaps(fields).get(0);
+    }
+
+    public PageResult<NodeVO> ledger(LedgerQuery query) {
+        QueryWrapper<PerformanceNode> wrapper = ledgerScope(query);
+        if (query.status() != null && !query.status().isBlank()) wrapper.eq("status", query.status());
+        if (Boolean.TRUE.equals(query.overdueOnly())) {
+            wrapper.lt("due_date", LocalDate.now()).eq("status", Consts.PERF_PENDING);
+        }
+        if (query.dueIn() != null) {
+            wrapper.eq("status", Consts.PERF_PENDING).between("due_date", LocalDate.now(),
+                    LocalDate.now().plusDays(Math.max(0, Math.min(query.dueIn(), 365))));
         }
         wrapper.orderByAsc("due_date", "id");
         int page = query.page() == null || query.page() < 1 ? 1 : query.page();
