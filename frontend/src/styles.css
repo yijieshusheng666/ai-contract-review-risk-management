@@ -558,54 +558,6 @@ h4 {
   white-space: nowrap;
 }
 
-/* ---------- 站内消息 ---------- */
-.msg-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.msg-item {
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-}
-
-.msg-item:last-child {
-  border-bottom: none;
-}
-
-.msg-item.unread {
-  background: #f4fbf9;
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.msg-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.msg-title {
-  font-weight: 600;
-  color: var(--navy);
-}
-
-.msg-head .muted {
-  margin-left: auto;
-}
-
-.msg-content {
-  color: var(--text-secondary);
-  margin: 6px 0;
-  word-break: break-word;
-}
-
-.msg-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 /* ---------- 弹窗 ---------- */
 .modal-mask {
   position: fixed;
@@ -622,7 +574,7 @@ h4 {
 .modal {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 10px;
   box-shadow: var(--shadow-lg);
   max-height: calc(100vh - 32px);
   max-width: 100%;
@@ -652,7 +604,7 @@ h4 {
 .modal-footer {
   padding: 12px 18px;
   border-top: 1px solid var(--border);
-  background: #fafefd;
+  background: #fafaf8;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -691,41 +643,13 @@ h4 {
   background: var(--accent-strong);
 }
 
-/* ---------- 起草页 ---------- */
-.draft-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 460px;
-  gap: 16px;
-  align-items: start;
-}
-
-.plan-row {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 8px;
-  align-items: end;
-}
-
-.plan-row.payment {
-  grid-template-columns: 90px 140px minmax(0, 1fr) 60px;
-}
-
-.plan-row.delivery {
-  grid-template-columns: minmax(0, 1fr) 140px 60px;
-}
-
-.plan-row.acceptance {
-  grid-template-columns: minmax(0, 1fr) 140px 60px;
-}
-
 /* ---------- 窄屏适配 ---------- */
 @media (max-width: 768px) {
   .grid-2,
   .grid-3,
   .grid-4,
   .desc,
-  .stat-row,
-  .draft-layout {
+  .stat-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -748,10 +672,6 @@ h4 {
     overflow-x: auto;
   }
 
-  .msg-head .muted {
-    margin-left: 0;
-  }
-
   .login-card {
     width: auto;
     margin: 0 16px;
@@ -764,14 +684,12 @@ h4 {
 .panel-title, .desc-value, .table td:not(.nowrap) { overflow-wrap: anywhere; }
 .filter-actions { grid-column: -3 / -1; align-self: end; margin-bottom: 12px; }
 @media (max-width: 1100px) {
-  .draft-layout { grid-template-columns: minmax(0, 1fr); }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-actions { grid-column: auto; }
 }
 
 @media (max-width: 768px) {
   .panel-head, .panel-body { padding: 14px; }
-  .plan-row.payment, .plan-row.delivery, .plan-row.acceptance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-4 { grid-template-columns: minmax(0, 1fr); }
   .filter-actions { margin: 0; }
   .tab { padding: 8px; }

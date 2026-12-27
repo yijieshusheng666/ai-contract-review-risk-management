@@ -88,7 +88,7 @@ public class OrgService {
         user.setPost(request.post());
         user.setEmail(request.email());
         user.setStatus("ENABLED");
-        user.setDataScope(request.dataScope());
+        user.setDataScope(request.dataScope() == null || request.dataScope().isBlank() ? null : request.dataScope());
         user.setFailCount(0);
         userMapper.insert(user);
         bindRoles(user.getId(), request.roleIds());
@@ -114,10 +114,14 @@ public class OrgService {
         if (request.status() != null) {
             user.setStatus(request.status());
         }
-        if (request.dataScope() != null) {
-            user.setDataScope(request.dataScope().isBlank() ? null : request.dataScope());
+        // updateById 默认跳过 null，恢复角色范围时必须显式清空个人覆盖。
+        if (request.dataScope() != null && request.dataScope().isBlank()) {
+            user.setDataScope(null);
+            userMapper.update(user, new UpdateWrapper<SysUser>().eq("id", id).set("data_scope", null));
+        } else {
+            user.setDataScope(request.dataScope());
+            userMapper.updateById(user);
         }
-        userMapper.updateById(user);
         if (request.password() != null && !request.password().isBlank()) {
             userMapper.update(null, new UpdateWrapper<SysUser>().eq("id", id)
                     .set("password", passwordEncoder.encode(request.password())));
@@ -148,7 +152,7 @@ public class OrgService {
         SysUser user = requireUser(id);
         userMapper.update(null, new UpdateWrapper<SysUser>().eq("id", id)
                 .set("data_scope", dataScope.isBlank() ? null : dataScope));
-        auditService.record(Consts.AUDIT_EDIT, "user", id, "调整数据范围：" + dataScope);
+        auditService.record(Consts.AUDIT_EDIT, "user", id, "调整数据范围：" + (dataScope.isBlank() ? "继承角色" : dataScope));
         return toUserVO(requireUser(id));
     }
 

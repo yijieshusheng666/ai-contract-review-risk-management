@@ -9,6 +9,7 @@ const svg = (paths) =>
   '</svg>'
 
 export const ICONS = {
+  refresh: svg('<path d="M21 10a9 9 0 0 0-16-4L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/>'),
   plus: svg('<path d="M5 12h14M12 5v14"/>'),
   download: svg('<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'),
   upload: svg('<path d="M12 16V3M7 8l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'),

@@ -7,6 +7,7 @@ import com.aiclm.dto.OrgDtos.DataScopeRequest;
 import com.aiclm.dto.OrgDtos.DeptNode;
 import com.aiclm.dto.OrgDtos.RoleVO;
 import com.aiclm.dto.OrgDtos.UpdateUserRequest;
+import com.aiclm.dto.OrgDtos.UserDataScopeRequest;
 import com.aiclm.dto.OrgDtos.UserVO;
 import com.aiclm.service.OrgService;
 import jakarta.validation.Valid;
@@ -65,7 +66,7 @@ public class OrgController {
 
     @PreAuthorize("hasAuthority('org:write')")
     @PutMapping("/users/{id}")
-    public ApiResponse<UserVO> updateUser(@PathVariable Long id, @RequestBody UpdateUserRequest request) {
+    public ApiResponse<UserVO> updateUser(@PathVariable Long id, @Valid @RequestBody UpdateUserRequest request) {
         return ApiResponse.ok(orgService.updateUser(id, request));
     }
 
@@ -78,7 +79,7 @@ public class OrgController {
     @PreAuthorize("hasAuthority('org:write')")
     @PutMapping("/users/{id}/data-scope")
     public ApiResponse<UserVO> updateUserDataScope(@PathVariable Long id,
-                                                   @Valid @RequestBody DataScopeRequest request) {
+                                                   @Valid @RequestBody UserDataScopeRequest request) {
         return ApiResponse.ok(orgService.updateUserDataScope(id, request.dataScope()));
     }
 
