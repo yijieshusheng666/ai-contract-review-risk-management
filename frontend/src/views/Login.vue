@@ -6,12 +6,10 @@
         <h1>审慎每一份契约，<br />洞察每一处风险。</h1>
         <p>面向企业法务与业务团队的合同全生命周期管理与智能风险审查平台。</p>
       </div>
-      <div class="edition">企业版 · 权限管理 · 独立审计留痕</div>
     </section>
     <section class="login-side">
       <div class="sheet login-box">
         <h2>登录工作台</h2>
-        <p>请使用企业账号继续访问</p>
         <form @submit.prevent="submit">
           <label for="username">企业邮箱 / 账号</label>
           <input
@@ -24,7 +22,7 @@
           />
           <div class="between">
             <label for="password">密码</label>
-            <button type="button" class="text-btn" @click="help = 'reset'">忘记密码？</button>
+            <button type="button" class="text-btn" @click="showReset = true">忘记密码？</button>
           </div>
           <div class="password">
             <input
@@ -49,21 +47,15 @@
             {{ submitting ? '登录中…' : '登录系统' }}
           </button>
         </form>
-        <div class="or">或</div>
-        <a v-if="ssoUrl" class="btn" :href="ssoUrl">使用企业单点登录 (SSO)</a>
-        <button v-else class="btn" @click="help = 'sso'">使用企业单点登录 (SSO)</button>
-        <div class="foot">仅供授权内部成员访问 · 系统版本 v{{ version }}</div>
+        <template v-if="ssoUrl">
+          <div class="or">或</div>
+          <a class="btn" :href="ssoUrl">使用企业单点登录 (SSO)</a>
+        </template>
       </div>
-      <button v-if="showDemo" class="text-btn demo" @click="help = 'demo'">查看演示账号</button>
     </section>
-    <Modal :visible="!!help" :title="titles[help] || ''" width="410px" @close="help = ''">
-      <p v-if="help === 'reset'">请联系企业系统管理员核实身份并重置密码。账号被锁定时，可申请管理员解锁。</p>
-      <p v-else-if="help === 'sso'">当前环境未接入企业单点登录，请使用企业账号和密码登录。</p>
-      <p v-else-if="showDemo">
-        经办人 operator1、部门负责人 depthead_sales、法务审核员 legal1、法务主管 legal_head、财务
-        finance、管理员 admin、分管领导 leader。登录密码与操作密码均为 123456。
-      </p>
-      <template #footer><button class="btn btn-primary" @click="help = ''">知道了</button></template>
+    <Modal :visible="showReset" title="找回密码" width="410px" @close="showReset = false">
+      <p>请联系企业系统管理员核实身份并重置密码。账号被锁定时，可申请管理员解锁。</p>
+      <template #footer><button class="btn btn-primary" @click="showReset = false">知道了</button></template>
     </Modal>
   </div>
 </template>
@@ -74,15 +66,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { saveSession } from '../session'
 import { ICONS } from '../icons'
-import { version } from '../../package.json'
 import Modal from '../components/Modal.vue'
 
 const route = useRoute()
 const router = useRouter()
-const showDemo = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO === 'true'
 const ssoUrl = import.meta.env.VITE_SSO_URL
-const titles = { reset: '找回密码', sso: '企业单点登录', demo: '演示账号' }
-const help = ref('')
+const showReset = ref(false)
 const revealed = ref(false)
 const username = ref('')
 const password = ref('')
@@ -114,9 +103,8 @@ async function submit() {
   background: #f8f8f5;
 }
 .intro {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  display: grid;
+  grid-template-rows: minmax(60px, 1fr) auto minmax(60px, 1fr);
   padding: 57px 4.7vw 54px;
   position: relative;
   isolation: isolate;
@@ -161,15 +149,13 @@ async function submit() {
     31.7% 1px;
 }
 .brand {
+  align-self: start;
   padding: 0;
   font-size: 21px;
   gap: 14px;
 }
 .brand-mark {
   width: 38px;
-}
-.pitch {
-  margin-bottom: 24px;
 }
 .pitch h1 {
   font-size: clamp(34px, 3.65vw, 66px);
@@ -182,19 +168,11 @@ async function submit() {
   font-size: clamp(14px, 1.27vw, 20px);
   margin: 15px 0 0;
 }
-.edition,
-.foot,
-.demo {
-  color: #73736f;
-  font-size: 12.5px;
-}
 .login-side {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 36px 24px;
-  position: relative;
 }
 .login-box {
   padding: 33px 34px;
@@ -207,11 +185,7 @@ async function submit() {
 .login-box h2 {
   font-size: 24px;
   font-weight: 700;
-}
-.login-box p {
-  margin: 2px 0 23px;
-  font-size: 14px;
-  color: #555;
+  margin-bottom: 23px;
 }
 .login-box label {
   font-weight: 600;
@@ -267,14 +241,6 @@ async function submit() {
   height: 1px;
   background: var(--line);
 }
-.foot {
-  margin-top: 16px;
-  text-align: center;
-}
-.demo {
-  position: absolute;
-  top: calc(50% + 266px);
-}
 @media (max-width: 860px) {
   .login-page {
     display: flex;
@@ -284,13 +250,13 @@ async function submit() {
     padding: 28px 16px;
   }
   .intro {
+    display: flex;
     padding: 0;
-    align-items: center;
+    justify-content: center;
   }
   .intro::before,
   .intro::after,
-  .pitch,
-  .edition {
+  .pitch {
     display: none;
   }
   .login-side {
@@ -298,10 +264,6 @@ async function submit() {
   }
   .login-box {
     padding: 24px;
-  }
-  .demo {
-    position: static;
-    margin-top: 14px;
   }
 }
 </style>
